@@ -128,7 +128,7 @@ def test_go2rtc_config(monkeypatch):
             assert (await proxy.handle(post(path, b"webrtc: {listen: ':8556'}\n")))["status"] == 200
             message = await refused(proxy, post(path, GO2RTC_YAML.replace("ffmpeg", "sh").encode()))
             assert message.startswith("a889bffc_go2rtc/api/config: klíč streams")
-            assert posted == [(path, GO2RTC_YAML.replace("':8555'", ":8556").encode())]
+            assert posted == [(path, GO2RTC_YAML.replace("8555", "8556").encode())]
 
     asyncio.run(scenario())
 
