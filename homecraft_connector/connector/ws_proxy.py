@@ -167,6 +167,8 @@ class Sessions:
                 if refused:
                     await self._refuse(sid, msg, refused.code, refused.message)
                 else:
+                    if "result" in reply:
+                        reply["result"] = policy.supervisor_reply(msg["endpoint"], reply["result"])
                     await self._push({"op": "ws.msg", "session": sid, "msg": reply})
             except (ConnectionError, aiohttp.ClientError, RuntimeError):
                 pass  # Homecraft is gone; its own drop closes every session

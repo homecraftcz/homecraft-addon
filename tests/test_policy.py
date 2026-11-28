@@ -10,6 +10,7 @@ from connector.policy import (
     frigate_network_refused,
     http_target,
     ingress_allowed,
+    supervisor_reply,
     tailscale_options_refused,
     ws_allowed,
 )
@@ -343,6 +344,9 @@ HTTP = [
     ("POST", FLOW, json.dumps({"handler": "ssh"}).encode(), None),
     ("POST", FLOW, json.dumps({"handler": "hacs"}).encode(), None),
     ("POST", FLOW, b"not json", None),
+    ("POST", FLOW, json.dumps({"handler": "frigate", "entry_id": "01J"}).encode(), None),
+    ("POST", FLOW, json.dumps({"handler": "frigate", "source": "reconfigure"}).encode(), None),
+    ("POST", FLOW, json.dumps({"handler": "sql", "show_advanced_options": True}).encode(), None),
     ("POST", FLOW, b"[]", None),
     ("GET", f"{FLOW}/abc123", None, None),
     ("PUT", f"{FLOW}/abc123", b"{}", None),
@@ -647,3 +651,28 @@ def test_frigate_network_data_shape(data):
 
 def test_frigate_network_needs_the_current_ports():
     assert frigate_network_refused({"network": CLEARED}, None) == "neznámé aktuální porty"
+
+
+INFO = {"version": "2.0.0", "state": "started", "network": {}, "options": {"logins": [{}]}}
+
+
+@pytest.mark.parametrize(
+    "endpoint, kept",
+    [
+        ("/addons/core_mosquitto/info", False),  # logins[].password
+        ("/addons/ccab4aaf_frigate/info", False),  # its `network` is checked, not options
+        ("/addons/a0d7b954_nodered/info", False),
+        ("/addons/a0d7b954_tailscale/info", True),  # addon_options compares them
+    ],
+)
+def test_addon_info_reaches_homecraft_without_options(endpoint, kept):
+    got = supervisor_reply(endpoint, INFO)
+    assert ("options" in got) is kept
+    assert {k: v for k, v in got.items() if k != "options"} == {
+        k: v for k, v in INFO.items() if k != "options"
+    }
+
+
+def test_other_supervisor_replies_unchanged():
+    assert supervisor_reply("/store/repositories", [{"source": "x"}]) == [{"source": "x"}]
+    assert supervisor_reply("/host/info", {"hostname": "ha"}) == {"hostname": "ha"}

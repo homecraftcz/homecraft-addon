@@ -483,42 +483,64 @@ def test_frigate_with_no_config_yet():
         (FRIGATE.replace("10.0.0.9/live\ncameras", "10.0.0.8/live\ncameras"), "klíč go2rtc"),
         (FRIGATE.split("cameras:")[0], "klíč cameras"),  # dropped
         (FRIGATE.split("cameras:")[0] + "cameras: []\n", "klíč cameras"),
-        (FRIGATE + CAMERA.replace("rtsp://172", "rtsp://u:p@172"), "kamera door: vstup"),
-        (FRIGATE + CAMERA.replace("rtsp://172.30.32.1:8554/door", "exec:id"), "kamera door: vstup"),
-        (FRIGATE + CAMERA.replace("8554/door", "8554/door?x=1"), "kamera door: vstup"),
-        (FRIGATE + CAMERA.replace("8554/door", "8554/{FRIGATE_X}"), "kamera door: vstup"),
-        (FRIGATE + CAMERA.replace("172.30.32.1:8554", "10.0.0.9:554"), "kamera door: vstup"),
-        (FRIGATE + CAMERA.replace("[record, detect]", "[audio]"), "kamera door: vstup"),
-        (FRIGATE + CAMERA.replace("[record, detect]", "detect"), "kamera door: vstup"),
+        (FRIGATE + CAMERA.replace("rtsp://172", "rtsp://u:p@172"), "kamera door.ffmpeg.inputs"),
         (
-            FRIGATE
-            + CAMERA.replace("          roles", "          input_args: -f x\n          roles"),
-            "kamera door: *_args",
+            FRIGATE + CAMERA.replace("rtsp://172.30.32.1:8554/door", "exec:id"),
+            "kamera door.ffmpeg.inputs",
+        ),
+        (FRIGATE + CAMERA.replace("8554/door", "8554/door?x=1"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("8554/door", "8554/{FRIGATE_X}"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("172.30.32.1:8554", "10.0.0.9:554"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("[record, detect]", "[audio]"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("[record, detect]", "detect"), "kamera door.ffmpeg.inputs"),
+        (
+            FRIGATE + CAMERA.replace("          roles", "          input_args: x\n          roles"),
+            "kamera door.ffmpeg.inputs",
         ),
         (
             FRIGATE + CAMERA.replace("      inputs:", "      hwaccel_args: x\n      inputs:"),
-            "kamera door: *_args",
+            "kamera door.ffmpeg.hwaccel_args",
+        ),
+        (
+            FRIGATE
+            + CAMERA.replace("{track: [person]}", "{track: [person], genai: {enabled: true}}"),
+            "kamera door.objects.genai",
         ),
         (
             FRIGATE
             + CAMERA.replace(
                 "enabled: true\n      motion", "export: {timelapse_args: -y}\n      motion"
             ),
-            "kamera door: *_args",
+            "kamera door.record.export",
         ),
-        (FRIGATE + CAMERA + "    zones: {z: {coordinates: 0,0}}\n", "kamera door: klíč"),
+        (
+            FRIGATE + CAMERA.replace("motion: {days: 7}", "motion: {days: 7, x: 1}"),
+            "kamera door.record.motion.x",
+        ),
+        (FRIGATE + CAMERA.replace("fps: 5", "fps: '5'"), "kamera door.detect.fps"),
+        (FRIGATE + CAMERA.replace("fps: 5", "fps: true"), "kamera door.detect.fps"),
+        (
+            FRIGATE + CAMERA.replace("enabled: true, width", "enabled: 1, width"),
+            "kamera door.detect.enabled",
+        ),
+        (
+            FRIGATE + CAMERA.replace("{track: [person]}", "{track: person}"),
+            "kamera door.objects.track",
+        ),
+        (FRIGATE + CAMERA.replace("{track: [person]}", "[person]"), "kamera door.objects"),
+        (FRIGATE + CAMERA + "    zones: {z: {coordinates: 0,0}}\n", "kamera door.zones"),
         (
             FRIGATE
             + CAMERA.split("    ffmpeg:")[0]
             + "    detect:"
             + CAMERA.split("    detect:")[1],
-            "kamera door: ffmpeg",
+            "kamera door: bez ffmpeg",
         ),
-        (FRIGATE + "  door:\n    ffmpeg: {inputs: []}\n", "kamera door: ffmpeg"),
-        (FRIGATE + "  door: x\n", "kamera door: klíč"),
+        (FRIGATE + "  door:\n    ffmpeg: {inputs: []}\n", "kamera door.ffmpeg.inputs"),
+        (FRIGATE + "  door: x\n", "kamera door: bez ffmpeg"),
         (
             FRIGATE.replace("-rtsp_transport tcp", "-i /config/x"),
-            "kamera garden: *_args",
+            "kamera garden.ffmpeg.input_args",
         ),  # the user's, changed
         ("- x\n", "konfigurace Frigate, která není mapa"),
         ("a: !secret x\n", "neplatný YAML"),

@@ -102,15 +102,51 @@ CALL_SERVICE_VERSION = 7
 GO2RTC_KEYS = frozenset({"webrtc"})
 
 # Frigate's config (frigate_config, homecraft#967/#968): only `mqtt` (to
-# FRIGATE_MQTT_OFF) and cameras. A camera Homecraft adds or changes takes the
-# go2rtc restream on the HA host, never a camera's own URL, password or exec:.
+# FRIGATE_MQTT_OFF) and cameras. A camera Homecraft adds or changes is exactly
+# library/cameras' shape (FRIGATE_CAMERA, any other key at any depth refused:
+# ffmpeg args, hwaccel, genai...) and takes the go2rtc restream on the HA host,
+# never a camera's own URL, password or exec:.
 FRIGATE_MQTT_OFF = canonical({"enabled": False})
-FRIGATE_CAMERA_KEYS = frozenset({"ffmpeg", "detect", "objects", "record"})
 FRIGATE_ROLES = frozenset({"record", "detect"})
 FRIGATE_INPUT_RE = re.compile(r"rtsp://172\.30\.32\.1:8554/[A-Za-z0-9_-]+")
 
-NODE_RED = "a0d7b954_nodered"
-GO2RTC = "a889bffc_go2rtc"
+
+def _int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _bool(v: object) -> bool:
+    return isinstance(v, bool)
+
+
+def _inputs_ok(inputs: object) -> bool:
+    return (
+        isinstance(inputs, list)
+        and bool(inputs)
+        and all(
+            isinstance(i, dict)
+            and i.keys() == {"path", "roles"}
+            and isinstance(i["path"], str)
+            and FRIGATE_INPUT_RE.fullmatch(i["path"])
+            and _strings(i["roles"])
+            and set(i["roles"]) <= FRIGATE_ROLES
+            for i in inputs
+        )
+    )
+
+
+_DAYS = {"days": _int}
+FRIGATE_CAMERA = {
+    "ffmpeg": {"inputs": _inputs_ok},
+    "detect": {"enabled": _bool, "width": _int, "height": _int, "fps": _int},
+    "objects": {"track": lambda v: _strings(v)},
+    "record": {
+        "enabled": _bool,
+        "motion": _DAYS,
+        "alerts": {"retain": _DAYS},
+        "detections": {"retain": _DAYS},
+    },
+}
 
 
 def refused(where: str, what: str) -> OpError:
@@ -369,34 +405,26 @@ def check_go2rtc_config(body: bytes | None, current: str) -> str | None:
     return None
 
 
-def _args_key(node: object) -> bool:
-    """A `*_args` key anywhere (ffmpeg arguments, e.g. record.export)."""
-    if isinstance(node, dict):
-        return any(str(k).endswith("_args") or _args_key(v) for k, v in node.items())
-    return isinstance(node, list) and any(map(_args_key, node))
+def _shape_refused(value: object, shape: object, where: str) -> str | None:
+    """`value` against `shape` (a dict of allowed keys, or a check of a leaf):
+    the first path that does not fit, None when it does."""
+    if callable(shape):
+        return None if shape(value) else where
+    if not isinstance(value, dict):
+        return where
+    for key, item in value.items():
+        if key not in shape:
+            return f"{where}.{short(key)}"
+        if found := _shape_refused(item, shape[key], f"{where}.{key}"):
+            return found
+    return None
 
 
 def _frigate_camera_refused(name: object, cam: object) -> str | None:
     where = f"kamera {short(name)}"
-    if not isinstance(cam, dict) or not cam.keys() <= FRIGATE_CAMERA_KEYS:
-        return f"{where}: klíč"
-    if _args_key(cam):
-        return f"{where}: *_args"
-    ffmpeg = cam.get("ffmpeg")
-    inputs = ffmpeg.get("inputs") if isinstance(ffmpeg, dict) else None
-    if set(ffmpeg or ()) != {"inputs"} or not isinstance(inputs, list) or not inputs:
-        return f"{where}: ffmpeg"
-    for i in inputs:
-        if not (
-            isinstance(i, dict)
-            and i.keys() == {"path", "roles"}
-            and isinstance(i["path"], str)
-            and FRIGATE_INPUT_RE.fullmatch(i["path"])
-            and _strings(i["roles"])
-            and set(i["roles"]) <= FRIGATE_ROLES
-        ):
-            return f"{where}: vstup"
-    return None
+    if not isinstance(cam, dict) or "ffmpeg" not in cam:
+        return f"{where}: bez ffmpeg"
+    return _shape_refused(cam, FRIGATE_CAMERA, where)
 
 
 def check_frigate_config(body: bytes | None, current: str) -> str | None:

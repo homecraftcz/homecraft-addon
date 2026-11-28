@@ -38,7 +38,7 @@ _ingress_lock = asyncio.Lock()
 
 
 async def _refresh_ingress(session: aiohttp.ClientSession) -> None:
-    for slug in policy.ADDONS:
+    for slug in policy.INGRESS_ROUTES:
         try:
             async with session.get(
                 f"{settings.SUPERVISOR_URL}/addons/{slug}/info",
@@ -88,11 +88,12 @@ def _flow_done(result: dict) -> bool:
     return isinstance(reply, dict) and reply.get("type") in ("create_entry", "abort")
 
 
-# A whole-config write (ingress slug, subpath) -> the subpath that reads it live.
+# A whole-config write (ingress slug, subpath) -> (the subpath that reads it
+# live, whether a 404 there means no config yet: checked as empty).
 LIVE_READS = {
-    (content.NODE_RED, "/flows"): "/flows",
-    (content.GO2RTC, "/api/config"): "/api/config",
-    (policy.FRIGATE, "/api/config/save"): "/api/config/raw",
+    (policy.NODE_RED, "/flows"): ("/flows", False),
+    (policy.GO2RTC, "/api/config"): ("/api/config", True),
+    (policy.FRIGATE, "/api/config/save"): ("/api/config/raw", True),
 }
 
 
@@ -184,15 +185,15 @@ class HttpProxy:
         """Node-RED flows and the go2rtc and Frigate configs are written whole:
         the content check compares the body with what is live right now (a GET
         of LIVE_READS first)."""
-        read = LIVE_READS.get((slug, subpath))
-        if read is None:
+        if (slug, subpath) not in LIVE_READS:
             return
+        read, missing_ok = LIVE_READS[(slug, subpath)]
         route = path.split("?", 1)[0]
         live = await self._forward("ingress", "GET", route[: -len(subpath)] + read, headers, None)
         status, text = live["status"], base64.b64decode(live["body_b64"]).decode(errors="replace")
-        if status != 200 and not (slug != content.NODE_RED and status == 404):  # 404: no file
+        if status != 200 and not (missing_ok and status == 404):
             raise policy.OpError("ha_unreachable", f"GET {read}: HTTP {status}")
-        if slug == content.NODE_RED:
+        if slug == policy.NODE_RED:
             try:
                 current = json.loads(text)
             except ValueError:

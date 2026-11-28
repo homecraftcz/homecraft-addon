@@ -449,6 +449,11 @@ nový port, volby doplňku) odmítne s `refused_content`. Přes ingress Frigate
 smí jen `GET /api/version`, `GET /api/config/raw`, `POST /api/config/save`
 a `POST /api/restart`. Config flow integrace Frigate jen s adresou
 `http://ccab4aaf-frigate:5000` (a `validate_ssl`), bez jména a hesla.
+Config flow kterékoli integrace smí Homecraft jen založit (`{"handler"}`),
+nikdy přenastavit nebo znovu ověřit existující záznam (`entry_id`, `source`).
+Info doplňku (`/addons/<slug>/info`) dostane Homecraft bez voleb doplňku
+(`options`, např. přihlašovací údaje Mosquitto); volby vidí jen u Tailscale,
+jejichž část mění.
 
 ## Bezpečnost
 
@@ -519,12 +524,15 @@ verze integrace = nová verze doplňku.
 - **Frigate** (`POST /api/config/save` přepisuje celý config): doplněk si
   nejdřív přečte aktuální (`GET /api/config/raw`). Homecraft smí změnit jen
   `mqtt`, a to jen na `enabled: false`, a přidat, změnit nebo odebrat kamery
-  v `cameras`. Přidaná nebo změněná kamera smí mít jen `ffmpeg`, `detect`,
-  `objects` a `record`, v `ffmpeg` jen `inputs` a každý vstup jen restream
-  z go2rtc `rtsp://172.30.32.1:8554/<stream>` (bez jména a hesla, bez `exec:`)
-  s rolemi `record` / `detect`. Žádný klíč `*_args` (argumenty ffmpeg)
-  nikde v kameře. Kamery uživatele, které Homecraft nemění, a ostatní klíče
-  (`detectors`, `go2rtc`…) musí zůstat přesně jak jsou.
+  v `cameras`. Přidaná nebo změněná kamera má přesně tvar z knihovny a jiný
+  klíč v žádné hloubce mít nesmí (argumenty ffmpeg, `hwaccel`, `genai`…):
+  `ffmpeg.inputs` (každý vstup jen restream z go2rtc
+  `rtsp://172.30.32.1:8554/<stream>`, bez jména a hesla, bez `exec:`, s rolemi
+  `record` / `detect`), `detect` (`enabled`, `width`, `height`, `fps`),
+  `objects.track` (seznam) a `record` (`enabled`, `motion.days`,
+  `alerts.retain.days`, `detections.retain.days`). Kamery uživatele, které
+  Homecraft nemění, a ostatní klíče (`detectors`, `go2rtc`…) musí zůstat
+  přesně jak jsou.
 
 **Co doplněk o sobě posílá** (v úvodní zprávě `hello`, aby šla žádost
 o spárování poznat): veřejný klíč, název Home Assistantu (`location_name`,

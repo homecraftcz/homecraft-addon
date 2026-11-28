@@ -109,6 +109,9 @@ NOTIFICATION_FIELDS = {
     "dismiss": {"notification_id"},
 }
 
+NODE_RED = "a0d7b954_nodered"
+GO2RTC = "a889bffc_go2rtc"
+
 # Tailscale (homecraft M55): addon_options writes its options and restarts it.
 TAILSCALE_ADDON = "a0d7b954_tailscale"
 TAILSCALE = frozenset({TAILSCALE_ADDON})
@@ -230,8 +233,8 @@ def addon_options_check(endpoint: object):
 # `install: true` may also be installed and started (addon_install).
 ADDONS = frozenset(
     {
-        "a0d7b954_nodered",
-        "a889bffc_go2rtc",
+        NODE_RED,
+        GO2RTC,
         "a0d7b954_influxdb",
         "a0d7b954_grafana",
         *TAILSCALE,
@@ -240,8 +243,9 @@ ADDONS = frozenset(
     }
 )
 INSTALLABLE = frozenset({"a0d7b954_influxdb", "a0d7b954_grafana", *TAILSCALE, FRIGATE, MOSQUITTO})
+_INFO_RE = re.compile(r"/addons/([a-z0-9_]+)/info")
 _SUPERVISOR = [
-    (re.compile(r"/addons/([a-z0-9_]+)/info"), "get", ADDONS),
+    (_INFO_RE, "get", ADDONS),
     (re.compile(r"/store/addons/([a-z0-9_]+)"), "get", ADDONS),  # file_channels.addon_info
     (re.compile(r"/store/addons/([a-z0-9_]+)/install"), "post", INSTALLABLE),
     (re.compile(r"/addons/([a-z0-9_]+)/start"), "post", INSTALLABLE),
@@ -251,6 +255,18 @@ _SUPERVISOR = [
     (re.compile(r"/host/info()"), "get", frozenset({""})),  # the inventory: HA's hostname
     (re.compile(r"/store/repositories()"), "get", frozenset({""})),  # POST: ws_allowed
 ]
+
+
+def supervisor_reply(endpoint: object, result: object) -> object:
+    """What of a Supervisor answer goes back to Homecraft: an add-on's info
+    without its `options` (Mosquitto's logins and passwords...), except for an
+    add-on whose options Homecraft writes (it compares them first)."""
+    m = _INFO_RE.fullmatch(endpoint) if isinstance(endpoint, str) else None
+    if not m or not isinstance(result, dict):
+        return result
+    if ADDON_OPTIONS_CHECKS.get(m.group(1), ("",))[0] == "options":
+        return result
+    return {k: v for k, v in result.items() if k != "options"}
 
 
 def _supervisor_allowed(endpoint: object, method: object) -> bool:
@@ -429,12 +445,12 @@ _CORE = [
 INGRESS_RE = re.compile(r"/api/hassio_ingress/([A-Za-z0-9_-]+)(/.*)?")
 # What the backend's add-on clients send through ingress, per add-on.
 INGRESS_ROUTES = {
-    "a0d7b954_nodered": [  # node_red.py
+    NODE_RED: [  # node_red.py
         ("GET", "/flows"),
         ("POST", "/flows"),
         ("GET", "/nodes"),
     ],
-    "a889bffc_go2rtc": [  # go2rtc.py
+    GO2RTC: [  # go2rtc.py
         ("GET", "/api"),
         ("GET", "/api/streams"),
         ("GET", "/api/config"),
@@ -492,7 +508,14 @@ def http_target(method: str, path: str, body: bytes | None = None) -> tuple[str,
         return ("ingress", m.group(1), m.group(2) or "/")
     if route == FLOW:
         data = _json(body)
-        ok = method == "POST" and isinstance(data, dict) and data.get("handler") in FLOW_HANDLERS
+        # only {"handler"} (config_flow.run_flow): never `entry_id` / `source`,
+        # which reconfigure or reauth the user's own entry
+        ok = (
+            method == "POST"
+            and isinstance(data, dict)
+            and set(data) == {"handler"}
+            and data["handler"] in FLOW_HANDLERS
+        )
         return ("core", path, "") if ok else None
     if m := _FLOW_STEP_RE.fullmatch(route):
         return ("flow", m.group(1), "") if method in ("POST", "DELETE") else None
