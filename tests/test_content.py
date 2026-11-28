@@ -947,9 +947,63 @@ def test_a_config_of_comments_only_is_empty():
         (content.frigate_write, "cameras: {door: {}}\n"),  # a flow map
         (content.go2rtc_write, "a: 1\na: 2\nwebrtc: {}\n"),  # a duplicate key
         (content.go2rtc_write, "<<: {a: 1}\nwebrtc: {}\n"),  # no key it can read
-        (content.go2rtc_write, "webrtc: {}\n... \n"),
     ],
 )
 def test_a_text_it_cannot_read_by_lines_is_refused(fn, current):
     body = b"cameras: {}\n" if fn is content.frigate_write else b"webrtc: {listen: ':1'}\n"
     assert fn(body, current)[0] is None
+
+
+def test_first_setup_mqtt_off_and_a_camera_before_it():
+    current = (
+        "cameras:\n  user:\n    ffmpeg: {inputs: [{path: rtsp://u:p@h/s, roles: [detect]}]}\n"
+        "mqtt:\n  host: core-mosquitto\n  password: s\n"
+    )
+    door = yaml.safe_load(CAMERA)["door"]
+    read = content.frigate_read(current)
+
+    def setup(d):
+        d["mqtt"] = {"enabled": False}
+        d["cameras"]["door"] = door
+
+    out, why = content.frigate_write(homecraft(read, setup), current)
+    assert (out, why) == (
+        current.split("mqtt:")[0]
+        + "".join(content._block("door", door, 2))
+        + "mqtt:\n  enabled: false\n",
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "current",
+    [
+        "# ports >1024\nwebrtc:\n  listen: ':8555'  # lan ->\n  # > not a scalar\n",
+        "%YAML 1.2\n---\nwebrtc:\n  listen: ':8555'\n...\n",
+        "streams:\n- x\n- y\nwebrtc:\n  listen: ':8555'\n",  # an indentless list
+    ],
+)
+def test_lines_that_only_look_odd_are_writable(current):
+    out, why = content.go2rtc_write(b"webrtc: {listen: ':1'}\n", current)
+    assert why is None and content._live(out) == {
+        **content._live(current),
+        "webrtc": {"listen": ":1"},
+    }
+    assert out == current.replace("':8555'  # lan ->", ":1").replace("':8555'", ":1")
+
+
+@pytest.mark.parametrize("null", ["~", "null", "{}  # none yet", "~  # none yet"])
+def test_cameras_null_is_empty(null):
+    current = f"mqtt: {{enabled: false}}\ncameras: {null}\n"
+    door = yaml.safe_load(CAMERA)["door"]
+    out, why = content.frigate_write(
+        homecraft(
+            content.frigate_read(current), lambda d: d.__setitem__("cameras", {"door": door})
+        ),
+        current,
+    )
+    comment = " # none yet" if "#" in null else ""
+    assert (out, why) == (
+        f"mqtt: {{enabled: false}}\ncameras:{comment}\n" + "".join(content._block("door", door, 2)),
+        None,
+    )

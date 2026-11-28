@@ -584,14 +584,20 @@ def _written(body: bytes | None, keys: frozenset[str]) -> dict:
 _KEY_RE = re.compile(
     r"""( *)("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s"'#{}\[\],&*!|>%@`?-][^\n]*?)[ \t]*:(?=[ \t]|$)"""
 )
-_BLOCK_SCALAR_RE = re.compile(r"(?:^|[ \t:-])[|>][-+0-9]*[ \t]*(?:#.*)?$")
+_BLOCK_SCALAR_RE = re.compile(r"(?:^|[ \t:-])[|>][-+0-9]*$")
+_COMMENT_RE = re.compile(r"(?:^|[ \t]+)#.*$")
+_NULLS = frozenset({"", "{}", "~", "null", "Null", "NULL"})
 _SHAPE = "tvar souboru, který Connector neumí bezpečně upravit"
 
 
 def _skip(line: str, top: bool = False) -> bool:
-    """A blank or comment line (at the top also `---`)."""
+    """A blank or comment line (at the top also `---`, `...` and `%` directives)."""
     s = line.strip()
-    return not s or s.startswith("#") or (top and s.split("#")[0].strip() == "---")
+    return (
+        not s
+        or s.startswith("#")
+        or (top and (s.startswith("%") or _COMMENT_RE.sub("", s) in ("---", "...")))
+    )
 
 
 def _indent(line: str) -> int:
@@ -618,7 +624,10 @@ def _entries(lines: list[str], lo: int, hi: int, indent: int) -> dict[object, li
     for i in range(lo, hi):
         if _skip(lines[i], top=indent == 0):
             continue
-        if _indent(lines[i]) == indent:
+        dash = lines[i].lstrip(" ").startswith(("- ", "-\n")) or lines[i].strip() == "-"
+        if _indent(lines[i]) == indent and dash and last:  # an indentless list: the key's
+            last[1] = i
+        elif _indent(lines[i]) == indent:
             key, _ = _key(lines[i], indent)
             if key in found:
                 raise _Refused(_SHAPE)
@@ -639,7 +648,8 @@ class _Splice:
         self.edits: list[tuple[int, int, list[str]]] = []
 
     def block(self, span: list[int]) -> None:
-        if any(_BLOCK_SCALAR_RE.search(ln.rstrip()) for ln in self.lines[span[0] : span[1] + 1]):
+        lines = self.lines[span[0] : span[1] + 1]
+        if any(_BLOCK_SCALAR_RE.search(_COMMENT_RE.sub("", ln.rstrip())) for ln in lines):
             raise _Refused(_SHAPE)  # where a block scalar ends is not for lines to say
 
     def replace(self, span: list[int], new: list[str]) -> None:
@@ -653,9 +663,10 @@ class _Splice:
 
     def text(self) -> str:
         lines = list(self.lines)
-        # from the end; inserts at one place come out in the order they were made
+        # from the end; at one line a replace before the inserts (they go
+        # before its result), inserts at one place in the order they were made
         for _, (start, end, new) in sorted(
-            enumerate(self.edits), key=lambda e: (e[1][0], e[0]), reverse=True
+            enumerate(self.edits), key=lambda e: (e[1][0], e[1][1] > e[1][0], e[0]), reverse=True
         ):
             lines[start:end] = new
         return "".join(lines)
@@ -765,10 +776,11 @@ def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | N
         first, last = spans["cameras"]
         _, m = _key(sp.lines[first], 0)
         rest = sp.lines[first][m.end() :].strip()
-        empty = rest.startswith("{}")
-        comment = rest[2:].strip() if empty else rest
-        if comment and not comment.startswith("#"):
+        comment = m2[0].strip() if (m2 := _COMMENT_RE.search(rest)) else ""
+        value = _COMMENT_RE.sub("", rest).strip()
+        if value not in _NULLS:
             raise _Refused(_SHAPE)  # cameras as a flow map
+        empty = value != ""  # `cameras: {}` or `~`
         inner = [i for i in range(first + 1, last + 1) if not _skip(sp.lines[i])]
         indent = _indent(sp.lines[inner[0]]) if inner else 2
         children = _entries(sp.lines, first + 1, last + 1, indent) if inner else {}
@@ -785,7 +797,7 @@ def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | N
         sp.insert(at, added)
         if not exp and not children:  # nothing there, nothing added
             expected["cameras"] = live["cameras"]
-        elif bool(exp) == empty:  # `cameras: {}` gains a camera, or loses its last one
+        elif bool(exp) == empty:  # `cameras: {}` / `~` gains a camera, or it loses its last one
             head = sp.lines[first][: m.end()] + ("" if exp else " {}")
             sp.edits.append((first, first + 1, [head + (f" {comment}" if comment else "") + "\n"]))
 

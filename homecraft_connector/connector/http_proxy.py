@@ -208,8 +208,9 @@ class HttpProxy:
     ) -> bytes | None:
         """Node-RED flows and the go2rtc and Frigate configs are written whole:
         the content check compares the body with what is live right now (a GET
-        of LIVE_READS first). The body to forward: Homecraft's keys of a go2rtc
-        or Frigate config merged into the live text (content.*_write)."""
+        of LIVE_READS first). The body to forward: for go2rtc and Frigate,
+        Homecraft's keys spliced into the live text by content.*_write, which
+        also runs the content check (once, on the result)."""
         if (slug, subpath) not in LIVE_READS:
             return body
         read, missing_ok = LIVE_READS[(slug, subpath)]
@@ -226,14 +227,10 @@ class HttpProxy:
             what = await asyncio.to_thread(content.check_nodered_flows, body, current)
         else:
             current = (_unwrap(text) if slug == policy.FRIGATE else text) if status == 200 else ""
-            if slug == policy.FRIGATE:
-                merge, check = content.frigate_write, content.check_frigate_config
-            else:
-                merge, check = content.go2rtc_write, content.check_go2rtc_config
-            merged, what = await asyncio.to_thread(merge, body, current)
+            merge = content.frigate_write if slug == policy.FRIGATE else content.go2rtc_write
+            merged, what = await asyncio.to_thread(merge, body, current)  # checks it too
             if not what:
                 body = merged.encode()
-                what = await asyncio.to_thread(check, body, current)
         if what:
             raise content.refused(f"{slug}{subpath}", what)
         return body
