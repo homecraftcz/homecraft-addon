@@ -13,11 +13,8 @@ from collections import Counter
 
 import yaml
 from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.error import CommentMark
 from ruamel.yaml.error import YAMLError as RuamelError
-from ruamel.yaml.tokens import CommentToken
-from ruamel.yaml.util import load_yaml_guess_indent
+from ruamel.yaml.events import AliasEvent
 
 from .policy import OpError, canonical, short
 
@@ -476,17 +473,12 @@ def check_frigate_config(body: bytes | None, current: str) -> str | None:
 # a fresh document (no comments, no user keys, so no secrets). A value it
 # manages but that is the user's (a camera not in library/cameras' shape...)
 # is MARKER: Homecraft still sees the name, never the content. A write takes
-# only those keys from Homecraft's body and sets them in the live file.
-# Every decision reads YAML 1.2 (ruamel), as go2rtc and Frigate do.
+# only those keys from Homecraft's body and splices them into the live text
+# by lines: everything else (comments, the user's keys and secrets) stays
+# byte for byte. Every decision reads YAML 1.2 (ruamel), as go2rtc and
+# Frigate do.
 MARKER = "__hfb_redacted__"
 _ABSENT = object()
-
-
-def _rt() -> YAML:
-    y = YAML()
-    y.preserve_quotes = True
-    y.width = 4096
-    return y
 
 
 def _load12(text: str) -> object:
@@ -495,27 +487,36 @@ def _load12(text: str) -> object:
 
 
 def _live(text: str) -> dict | None:
-    """The live config, round trip; {} when it is only comments or `---`."""
+    """A config as a mapping; {} when it is only comments or `---`."""
     try:
-        data = _rt().load(text)
+        data = _load12(text)
     except Exception:  # ruamel raises more than YAMLError on odd input
         return None
-    data = CommentedMap() if data is None else data
+    data = {} if data is None else data
     return data if isinstance(data, dict) else None
 
 
 def _fresh(data: dict) -> str:
-    """A new document of plain data: no comments, anchors or aliases (a
-    Frigate merge key `<<: *cam` comes out expanded)."""
-    if not data:
-        return ""
+    """A new document of plain data: no comments, and no anchors or aliases
+    (the JSON copy shares no node; a Frigate merge key comes out expanded)."""
+    return _dump(json.loads(json.dumps(data, default=str))) if data else ""
+
+
+def _dump(data: dict) -> str:
+    """Block style, the library's indentation."""
     y = YAML(typ="safe", pure=True)
     y.default_flow_style = False
-    y.representer.ignore_aliases = lambda _: True
+    y.width = 4096
+    y.indent(mapping=2, sequence=4, offset=2)
     y.representer.sort_base_mapping_type_on_output = False
     out = io.StringIO()
-    y.dump(json.loads(json.dumps(data, default=str)), out)
+    y.dump(data, out)
     return out.getvalue()
+
+
+def _block(key: object, value: object, indent: int) -> list[str]:
+    """`key: value` as lines at `indent`."""
+    return [" " * indent + ln for ln in _dump({key: value}).splitlines(True)]
 
 
 def _camera_ok(name: object, cam: object) -> bool:
@@ -560,183 +561,232 @@ def frigate_read(text: str) -> str | None:
         return None
 
 
-def _written(body: bytes | None, keys: frozenset[str]) -> tuple[dict | None, str | None]:
-    """Homecraft's body, round trip: a mapping of `keys` only, no anchor,
-    alias or tag."""
+class _Refused(Exception):
+    """A write refused: args[0] says why."""
+
+
+def _written(body: bytes | None, keys: frozenset[str]) -> dict:
+    """Homecraft's body: a mapping of `keys` only, no anchor, alias or tag."""
     text = (body or b"").decode()
     for e in YAML(typ="safe", pure=True).parse(text):
-        if type(e).__name__ == "AliasEvent" or getattr(e, "anchor", None):
-            return None, "kotva nebo alias"
+        if isinstance(e, AliasEvent) or getattr(e, "anchor", None):
+            raise _Refused("kotva nebo alias")
         if getattr(e, "tag", None):
-            return None, "tag"
+            raise _Refused("tag")
     data = _live(text)
     if data is None:
-        return None, "konfigurace, která není mapa"
+        raise _Refused("konfigurace, která není mapa")
     if extra := [k for k in data if k not in keys]:
-        return None, f"klíč {short(extra[0])}"
-    return data, None
+        raise _Refused(f"klíč {short(extra[0])}")
+    return data
 
 
-def _block(value: object) -> object:
-    """Homecraft's value, new nodes without its text's styles or comments:
-    block style, so comment lines can follow it."""
-    if isinstance(value, dict):
-        return CommentedMap((k, _block(v)) for k, v in value.items())
-    if isinstance(value, list):
-        return CommentedSeq(_block(v) for v in value)
-    return value
+_KEY_RE = re.compile(
+    r"""( *)("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s"'#{}\[\],&*!|>%@`?-][^\n]*?)[ \t]*:(?=[ \t]|$)"""
+)
+_BLOCK_SCALAR_RE = re.compile(r"(?:^|[ \t:-])[|>][-+0-9]*[ \t]*(?:#.*)?$")
+_SHAPE = "tvar souboru, který Connector neumí bezpečně upravit"
 
 
-def _chain(node: object):
-    """The comment slots after the last entry of `node`, outermost first:
-    where ruamel keeps the comment lines that follow it."""
-    while isinstance(node, CommentedMap | CommentedSeq) and len(node):
-        last = next(reversed(node)) if isinstance(node, CommentedMap) else len(node) - 1
-        yield (
-            node.ca.items.setdefault(last, [None, None, None, None]),
-            (2 if isinstance(node, CommentedMap) else 0),
-        )
-        node = node[last]
+def _skip(line: str, top: bool = False) -> bool:
+    """A blank or comment line (at the top also `---`)."""
+    s = line.strip()
+    return not s or s.startswith("#") or (top and s.split("#")[0].strip() == "---")
 
 
-def _take_tail(node: object) -> str:
-    """Cut the full comment lines after `node` (not its end-of-line comment)."""
-    taken = ""
-    for slot, i in _chain(node):
-        if isinstance(token := slot[i], CommentToken) and "\n" in token.value:
-            head, rest = token.value.split("\n", 1)
-            token.value, taken = head + "\n", taken + rest
-    return taken
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
 
 
-def _put_tail(parent: dict, key: object, text: str) -> None:
-    """Put comment lines after parent[key]."""
-    *_, (slot, i) = [
-        (parent.ca.items.setdefault(key, [None, None, None, None]), 2),
-        *_chain(parent[key]),
-    ]
-    token = slot[i]
-    if isinstance(token, CommentToken):
-        token.value = token.value.rstrip("\n") + "\n" + text
-    else:
-        slot[i] = CommentToken("\n" + text, CommentMark(0), None)
+def _key(line: str, indent: int) -> tuple[object, re.Match]:
+    """The key a `key:` line at `indent` starts, as YAML 1.2 reads it."""
+    m = _KEY_RE.match(line.rstrip("\r\n"))
+    if not m or len(m[1]) != indent:
+        raise _Refused(_SHAPE)
+    data = _load12(m[2] + ": 0")
+    if not isinstance(data, dict) or len(data) != 1:
+        raise _Refused(_SHAPE)
+    return next(iter(data)), m
 
 
-def _put(live: CommentedMap, key: object, value: object, shaped) -> str | None:
-    """live[key] from Homecraft's `value`: MARKER keeps the user's value,
-    _ABSENT removes it only when it is `shaped` (Homecraft's, never the
-    user's); an unchanged value stays as it is written. The comment lines
-    after the old value move along."""
+def _entries(lines: list[str], lo: int, hi: int, indent: int) -> dict[object, list[int]]:
+    """The mapping entries at `indent` in lines[lo:hi]: key -> [first, last],
+    the key's line through its last line that is no blank or comment (the
+    comments after it belong to nobody)."""
+    found: dict[object, list[int]] = {}
+    last = None
+    for i in range(lo, hi):
+        if _skip(lines[i], top=indent == 0):
+            continue
+        if _indent(lines[i]) == indent:
+            key, _ = _key(lines[i], indent)
+            if key in found:
+                raise _Refused(_SHAPE)
+            found[key] = last = [i, i]
+        elif _indent(lines[i]) > indent and last:
+            last[1] = i
+        else:
+            raise _Refused(_SHAPE)
+    return found
+
+
+class _Splice:
+    """The edits of one write: line ranges of the live text and what replaces
+    them; `expected` is the live data with the same changes."""
+
+    def __init__(self, current: str) -> None:
+        self.lines = current.splitlines(True)
+        self.edits: list[tuple[int, int, list[str]]] = []
+
+    def block(self, span: list[int]) -> None:
+        if any(_BLOCK_SCALAR_RE.search(ln.rstrip()) for ln in self.lines[span[0] : span[1] + 1]):
+            raise _Refused(_SHAPE)  # where a block scalar ends is not for lines to say
+
+    def replace(self, span: list[int], new: list[str]) -> None:
+        self.block(span)
+        self.edits.append((span[0], span[1] + 1, new))
+
+    def insert(self, at: int, new: list[str]) -> None:
+        if new and at == len(self.lines) and self.lines and not self.lines[-1].endswith("\n"):
+            self.lines[-1] += "\n"
+        self.edits.append((at, at, new))
+
+    def text(self) -> str:
+        lines = list(self.lines)
+        # from the end; inserts at one place come out in the order they were made
+        for _, (start, end, new) in sorted(
+            enumerate(self.edits), key=lambda e: (e[1][0], e[0]), reverse=True
+        ):
+            lines[start:end] = new
+        return "".join(lines)
+
+
+def _managed(
+    sp: _Splice,
+    spans: dict,
+    key: object,
+    value: object,
+    live: dict,
+    expected: dict,
+    indent: int,
+    shaped,
+    removable,
+) -> list[str]:
+    """One managed entry (a top-level key, a camera): Homecraft's `value`
+    against the live one. MARKER keeps the user's text, _ABSENT removes the
+    entry only when `removable`, an unchanged value stays byte for byte. A
+    new entry's lines are returned for the caller to place."""
+    if (key in spans) != (key in live):
+        raise _Refused(_SHAPE)
     if value is _ABSENT:
-        if key not in live or not shaped(key, live[key]):
-            return None
-        keys = list(live)
-        at = keys.index(key)
-        text = _take_tail(live[key])
-        before = live.ca.items.get(key, [None, None])[1] or []
-        del live[key]
-        if text and at:  # after the entry before it
-            _put_tail(live, keys[at - 1], text)
-            text = ""
-        before += [CommentToken(text, CommentMark(0), None)] if text else []
-        if before and at + 1 < len(keys):  # before the entry after it
-            slot = live.ca.items.setdefault(keys[at + 1], [None, None, None, None])
-            slot[1] = [*before, *(slot[1] or [])]
-        elif before:  # it was the only one: the end of the file (_merge)
-            live.ca.end = [*(live.ca.end or []), *before]
+        if key in live and removable(live[key]):
+            sp.replace(spans[key], [])
+            del expected[key]
     elif value == MARKER:
-        if key not in live or shaped(key, live[key]):
-            return f"{MARKER} bez původní hodnoty"
+        if key not in live or shaped(live[key]):
+            raise _Refused(f"{MARKER} bez původní hodnoty")
     elif key not in live or canonical(value) != canonical(live[key]):
-        text = _take_tail(live[key]) if key in live else ""
-        live[key] = _block(value)
-        if text:
-            _put_tail(live, key, text)
-    return None
+        if MARKER in canonical({key: value}):
+            raise _Refused(f"{MARKER} v {short(key)}")
+        new = _block(key, value, indent)
+        expected[key] = value
+        if key not in live:
+            return new
+        sp.replace(spans[key], new)
+    return []
 
 
-def _merge(current: str, change) -> tuple[str | None, str | None]:
-    """The live text, round trip, with change(live) -> why applied. The
-    comment lines at its end, a leading `---` and a missing last newline stay
-    as they are; ruamel keeps the rest (comments, quotes, order) and the
-    indentation load_yaml_guess_indent finds."""
-    lines = current.splitlines(keepends=True)
-    n = len(lines)
-    while n and (not lines[n - 1].strip() or lines[n - 1].lstrip().startswith("#")):
-        n -= 1
-    content, tail = "".join(lines[:n]), "".join(lines[n:])
-    yaml_rt = _rt()
-    if tail and canonical(_live(content)) != canonical(_live(current)):
-        content, tail = current, ""  # a block scalar's `#` lines: not comments
+def _write(body: bytes | None, current: str, keys: frozenset[str], plan, check):
+    """Homecraft's `keys` spliced into the live text; then the result must
+    parse to exactly the live data with those changes, and pass `check`.
+    Never an exception: anything odd is refused."""
     try:
-        live, seq, offset = load_yaml_guess_indent(content, yaml=yaml_rt)
-    except Exception:
-        return None, "neplatný YAML"
-    live = CommentedMap() if live is None else live
-    if not isinstance(live, dict):
-        return None, "konfigurace, která není mapa"
-    mapping = (seq - (offset or 0)) if seq else 2
-    yaml_rt.indent(mapping=mapping, sequence=seq or mapping, offset=offset or 0)
-    yaml_rt.explicit_start = current.lstrip().startswith("---")
-    if why := change(live):
-        return None, why
-    if live.ca.end:  # comment lines of a removed last key
-        tail = "".join(t.value for t in live.ca.end if isinstance(t, CommentToken)) + tail
-        live.ca.end = []
-    out = io.StringIO()
-    if live:
-        yaml_rt.dump(live, out)
-    else:  # nothing left to dump: its head comments as they were
-        head = (live.ca.comment or [None, None])[1] or []
-        out.write(("---\n" if yaml_rt.explicit_start else "") + "".join(t.value for t in head))
-    text = out.getvalue()
-    if tail:
-        text = (text if text.endswith("\n") or not text else text + "\n") + tail
-    elif text and current and not current.endswith("\n"):
-        text = text.rstrip("\n")
-    if MARKER in text:
-        return None, f"{MARKER} v zapisovaném souboru"
-    return text, None
-
-
-def _write(body: bytes | None, current: str, keys: frozenset[str], change):
-    """Never an exception out of a write: anything odd is refused."""
-    try:
-        new, why = _written(body, keys)
-        return (None, why) if why else _merge(current, lambda live: change(live, new))
+        new = _written(body, keys)
+        live = _live(current)
+        if live is None:
+            raise _Refused("neplatný YAML")
+        sp, expected = _Splice(current), dict(live)
+        plan(sp, new, live, expected)
+        text = sp.text()
+        if canonical(_live(text)) != canonical(expected):
+            raise _Refused(_SHAPE)  # the splice changed something else: never written
+        if why := check(text.encode(), current):
+            raise _Refused(why)
+        return text, None
+    except _Refused as e:
+        return None, e.args[0]
     except Exception as e:
         return None, f"neplatný YAML ({type(e).__name__})"
 
 
 def go2rtc_write(body: bytes | None, current: str) -> tuple[str | None, str | None]:
-    """POST /api/config: the live go2rtc.yaml with Homecraft's `webrtc`;
-    check_go2rtc_config checks the result."""
+    """POST /api/config: the live go2rtc.yaml with Homecraft's `webrtc`,
+    passing check_go2rtc_config."""
 
-    def change(live: dict, new: dict) -> str | None:
-        return _put(live, "webrtc", new.get("webrtc", _ABSENT), lambda k, v: _webrtc_ok(v))
+    def plan(sp: _Splice, new: dict, live: dict, expected: dict) -> None:
+        spans = _entries(sp.lines, 0, len(sp.lines), 0)
+        add = _managed(
+            sp, spans, "webrtc", new.get("webrtc", _ABSENT), live, expected, 0,
+            _webrtc_ok, _webrtc_ok,
+        )  # fmt: skip
+        sp.insert(len(sp.lines), add)
 
-    return _write(body, current, GO2RTC_KEYS, change)
+    return _write(body, current, GO2RTC_KEYS, plan, check_go2rtc_config)
 
 
 def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | None]:
     """POST /api/config/save: the live config with Homecraft's `mqtt` and
-    cameras (a user's camera is never removed); check_frigate_config checks
-    the result."""
+    cameras (a user's camera is never removed), passing check_frigate_config."""
 
-    def change(live: dict, new: dict) -> str | None:
-        if why := _put(live, "mqtt", new.get("mqtt", _ABSENT), lambda k, v: False):
-            return why
-        if "cameras" not in new:
-            return None
-        cams = new["cameras"]
-        if "cameras" not in live and isinstance(cams, dict) and cams:
-            live["cameras"] = CommentedMap()
-        have = live.get("cameras", CommentedMap())
-        if not isinstance(cams, dict) or not isinstance(have, CommentedMap):
-            return "klíč cameras"
+    def plan(sp: _Splice, new: dict, live: dict, expected: dict) -> None:
+        spans = _entries(sp.lines, 0, len(sp.lines), 0)
+        add = _managed(
+            sp, spans, "mqtt", new.get("mqtt", _ABSENT), live, expected, 0,
+            lambda v: canonical(v) == FRIGATE_MQTT_OFF, lambda v: False,
+        )  # fmt: skip
+        cameras(sp, new.get("cameras", _ABSENT), live, expected, spans)
+        sp.insert(len(sp.lines), add)  # after any camera added at the end
+
+    def cameras(sp: _Splice, cams: object, live: dict, expected: dict, spans: dict) -> None:
+        if cams is _ABSENT:
+            return
+        if not isinstance(cams, dict):
+            raise _Refused("klíč cameras")
+        if "cameras" not in live:
+            if MARKER in canonical(cams):
+                raise _Refused(f"{MARKER} bez původní hodnoty")
+            if cams:
+                expected["cameras"] = cams
+                sp.insert(len(sp.lines), _block("cameras", cams, 0))
+            return
+        have = live["cameras"] if live["cameras"] is not None else {}
+        if not isinstance(have, dict) or "cameras" not in spans:
+            raise _Refused(_SHAPE)
+        first, last = spans["cameras"]
+        _, m = _key(sp.lines[first], 0)
+        rest = sp.lines[first][m.end() :].strip()
+        empty = rest.startswith("{}")
+        comment = rest[2:].strip() if empty else rest
+        if comment and not comment.startswith("#"):
+            raise _Refused(_SHAPE)  # cameras as a flow map
+        inner = [i for i in range(first + 1, last + 1) if not _skip(sp.lines[i])]
+        indent = _indent(sp.lines[inner[0]]) if inner else 2
+        children = _entries(sp.lines, first + 1, last + 1, indent) if inner else {}
+        if inner and empty:
+            raise _Refused(_SHAPE)
+        exp = expected["cameras"] = dict(have)
+        at = max((s[1] for s in children.values()), default=first) + 1
+        added: list[str] = []
         for name in [*have, *(n for n in cams if n not in have)]:
-            if why := _put(have, name, cams.get(name, _ABSENT), _camera_ok):
-                return why
-        return None
+            ok = lambda v, n=name: _camera_ok(n, v)  # noqa: E731
+            added += _managed(
+                sp, children, name, cams.get(name, _ABSENT), have, exp, indent, ok, ok
+            )
+        sp.insert(at, added)
+        if not exp and not children:  # nothing there, nothing added
+            expected["cameras"] = live["cameras"]
+        elif bool(exp) == empty:  # `cameras: {}` gains a camera, or loses its last one
+            head = sp.lines[first][: m.end()] + ("" if exp else " {}")
+            sp.edits.append((first, first + 1, [head + (f" {comment}" if comment else "") + "\n"]))
 
-    return _write(body, current, frozenset({"mqtt", "cameras"}), change)
+    return _write(body, current, frozenset({"mqtt", "cameras"}), plan, check_frigate_config)

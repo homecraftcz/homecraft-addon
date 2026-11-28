@@ -544,9 +544,11 @@ verze integrace = nová verze doplňku.
   `__hfb_redacted__`, Homecraft tak vidí jen jméno. Config, který nejde přečíst,
   se nepošle vůbec.
   Zápis (`POST /api/config`, `POST /api/config/save`) vezme z těla Homecraftu
-  jen tyto klíče (jiný klíč, kotvu, alias nebo tag odmítne) a nastaví je
-  v aktuálním souboru; zbytek souboru (komentáře, klíče a hesla uživatele)
-  zůstane, jak je. Značka ponechá hodnotu uživatele; značka jinde nebo tam, kde
+  jen tyto klíče (jiný klíč, kotvu, alias nebo tag odmítne) a v aktuálním
+  souboru vymění jen jejich řádky; zbytek souboru (komentáře, klíče a hesla
+  uživatele) zůstane bajt po bajtu. Výsledek musí dát přesně aktuální data se
+  změnami Homecraftu, jinak se nezapíše; soubor, jehož řádky nejde bezpečně
+  rozdělit (např. `cameras` jako flow mapa), se odmítne. Značka ponechá hodnotu uživatele; značka jinde nebo tam, kde
   hodnota uživatele není, se odmítne. Kameru, kterou Homecraft z těla vynechá,
   doplněk smaže jen v tvaru z knihovny, kameru uživatele nikdy. Výsledek pak
   projde kontrolami výše.
