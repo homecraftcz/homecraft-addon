@@ -528,9 +528,10 @@ verze integrace = nová verze doplňku.
   klíč v žádné hloubce mít nesmí (argumenty ffmpeg, `hwaccel`, `genai`…):
   `ffmpeg.inputs` (každý vstup jen restream z go2rtc
   `rtsp://172.30.32.1:8554/<stream>`, bez jména a hesla, bez `exec:`, s rolemi
-  `record` / `detect`), `detect` (`enabled`, `width`, `height`, `fps`),
-  `objects.track` (seznam) a `record` (`enabled`, `motion.days`,
-  `alerts.retain.days`, `detections.retain.days`). Kamery uživatele, které
+  `record` / `detect`, aspoň jeden), `detect` (`enabled`, `width` 1–3840,
+  `height` 1–2160, `fps` 1–30), `objects.track` (seznam) a `record`
+  (`enabled`, `motion.days`, `alerts.retain.days`, `detections.retain.days`,
+  každé 1–90). Kamery uživatele, které
   Homecraft nemění, a ostatní klíče (`detectors`, `go2rtc`…) musí zůstat
   přesně jak jsou.
 

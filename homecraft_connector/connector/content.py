@@ -111,8 +111,13 @@ FRIGATE_ROLES = frozenset({"record", "detect"})
 FRIGATE_INPUT_RE = re.compile(r"rtsp://172\.30\.32\.1:8554/[A-Za-z0-9_-]+")
 
 
-def _int(v: object) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
+def _int(low: int, high: int):
+    """An int (not a bool) within low..high."""
+    return lambda v: isinstance(v, int) and not isinstance(v, bool) and low <= v <= high
+
+
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
 def _bool(v: object) -> bool:
@@ -135,11 +140,16 @@ def _inputs_ok(inputs: object) -> bool:
     )
 
 
-_DAYS = {"days": _int}
+_DAYS = {"days": _int(1, 90)}
 FRIGATE_CAMERA = {
     "ffmpeg": {"inputs": _inputs_ok},
-    "detect": {"enabled": _bool, "width": _int, "height": _int, "fps": _int},
-    "objects": {"track": lambda v: _strings(v)},
+    "detect": {
+        "enabled": _bool,
+        "width": _int(1, 3840),
+        "height": _int(1, 2160),
+        "fps": _int(1, 30),
+    },
+    "objects": {"track": _strings},
     "record": {
         "enabled": _bool,
         "motion": _DAYS,
@@ -365,10 +375,6 @@ def check_nodered_flows(body: bytes | None, current: object) -> str | None:
 _VAR_RE = re.compile(r"\$\{[^}]*\}")
 
 
-def _strings(value: object) -> bool:
-    return isinstance(value, list) and all(isinstance(v, str) for v in value)
-
-
 def _webrtc_ok(value: object) -> bool:
     """`webrtc` as library/go2rtc writes it: listen, candidates, ice_servers[].urls."""
     if not isinstance(value, dict) or not value.keys() <= {"listen", "candidates", "ice_servers"}:
@@ -422,8 +428,9 @@ def _shape_refused(value: object, shape: object, where: str) -> str | None:
 
 def _frigate_camera_refused(name: object, cam: object) -> str | None:
     where = f"kamera {short(name)}"
-    if not isinstance(cam, dict) or "ffmpeg" not in cam:
-        return f"{where}: bez ffmpeg"
+    ffmpeg = cam.get("ffmpeg") if isinstance(cam, dict) else None
+    if not isinstance(ffmpeg, dict) or "inputs" not in ffmpeg:  # _inputs_ok: a non-empty list
+        return f"{where}: bez ffmpeg.inputs"
     return _shape_refused(cam, FRIGATE_CAMERA, where)
 
 

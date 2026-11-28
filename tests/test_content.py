@@ -453,6 +453,10 @@ def frigate(text: str) -> str | None:
         FRIGATE + CAMERA.replace("days: 7", "days: 30").replace("[record, detect]", "[detect]"),
         FRIGATE.split("cameras:")[0] + "cameras:\n" + CAMERA,  # the user's camera removed
         FRIGATE + CAMERA.replace("door", "door_2-b"),
+        FRIGATE
+        + CAMERA.replace("width: 640, height: 360, fps: 5", "width: 3840, height: 2160, fps: 30")
+        .replace("days: 7", "days: 90", 1)
+        .replace("days: 7", "days: 1"),
     ],
 )
 def test_frigate_cameras_pass(new):
@@ -534,10 +538,37 @@ def test_frigate_with_no_config_yet():
             + CAMERA.split("    ffmpeg:")[0]
             + "    detect:"
             + CAMERA.split("    detect:")[1],
-            "kamera door: bez ffmpeg",
+            "kamera door: bez ffmpeg.inputs",
         ),
         (FRIGATE + "  door:\n    ffmpeg: {inputs: []}\n", "kamera door.ffmpeg.inputs"),
-        (FRIGATE + "  door: x\n", "kamera door: bez ffmpeg"),
+        (FRIGATE + "  door:\n    ffmpeg: {}\n", "kamera door: bez ffmpeg.inputs"),
+        (FRIGATE + "  door:\n    ffmpeg: {inputs: null}\n", "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("width: 640", "width: 3841"), "kamera door.detect.width"),
+        (FRIGATE + CAMERA.replace("width: 640", "width: 0"), "kamera door.detect.width"),
+        (FRIGATE + CAMERA.replace("height: 360", "height: 2161"), "kamera door.detect.height"),
+        (FRIGATE + CAMERA.replace("height: 360", "height: -1"), "kamera door.detect.height"),
+        (FRIGATE + CAMERA.replace("fps: 5", "fps: 31"), "kamera door.detect.fps"),
+        (FRIGATE + CAMERA.replace("fps: 5", "fps: -5"), "kamera door.detect.fps"),
+        (
+            FRIGATE + CAMERA.replace("motion: {days: 7}", "motion: {days: 91}"),
+            "kamera door.record.motion.days",
+        ),
+        (
+            FRIGATE + CAMERA.replace("motion: {days: 7}", "motion: {days: 0}"),
+            "kamera door.record.motion.days",
+        ),
+        (
+            FRIGATE + CAMERA.replace("alerts: {retain: {days: 7}}", "alerts: {retain: {days: -7}}"),
+            "kamera door.record.alerts.retain.days",
+        ),
+        (
+            FRIGATE
+            + CAMERA.replace(
+                "detections: {retain: {days: 7}}", "detections: {retain: {days: 1000}}"
+            ),
+            "kamera door.record.detections.retain.days",
+        ),
+        (FRIGATE + "  door: x\n", "kamera door: bez ffmpeg.inputs"),
         (
             FRIGATE.replace("-rtsp_transport tcp", "-i /config/x"),
             "kamera garden.ffmpeg.input_args",

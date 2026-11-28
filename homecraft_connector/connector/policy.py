@@ -244,6 +244,8 @@ ADDONS = frozenset(
 )
 INSTALLABLE = frozenset({"a0d7b954_influxdb", "a0d7b954_grafana", *TAILSCALE, FRIGATE, MOSQUITTO})
 _INFO_RE = re.compile(r"/addons/([a-z0-9_]+)/info")
+# Add-ons whose info reaches Homecraft with `options` (addon_options compares them).
+OPTIONS_READ = TAILSCALE
 _SUPERVISOR = [
     (_INFO_RE, "get", ADDONS),
     (re.compile(r"/store/addons/([a-z0-9_]+)"), "get", ADDONS),  # file_channels.addon_info
@@ -264,7 +266,7 @@ def supervisor_reply(endpoint: object, result: object) -> object:
     m = _INFO_RE.fullmatch(endpoint) if isinstance(endpoint, str) else None
     if not m or not isinstance(result, dict):
         return result
-    if ADDON_OPTIONS_CHECKS.get(m.group(1), ("",))[0] == "options":
+    if m.group(1) in OPTIONS_READ:
         return result
     return {k: v for k, v in result.items() if k != "options"}
 
