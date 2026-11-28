@@ -67,6 +67,7 @@ WS_TYPES = frozenset(
 HACS_PINNED = {
     "286186485": "v3.3.9",  # nielsfaber/scheduler-component
     "194140521": "v3.4.2",  # thomasloven/hass-browser_mod
+    "311536795": "v5.15.7",  # blakeblackshear/frigate-hass-integration (homecraft#968)
 }
 # Per registry, the verbs ha_registry_applicators, config_file_applicator and
 # the inventory send.
@@ -107,6 +108,9 @@ NOTIFICATION_FIELDS = {
     "create": {"notification_id", "message", "title"},
     "dismiss": {"notification_id"},
 }
+
+NODE_RED = "a0d7b954_nodered"
+GO2RTC = "a889bffc_go2rtc"
 
 # Tailscale (homecraft M55): addon_options writes its options and restarts it.
 TAILSCALE_ADDON = "a0d7b954_tailscale"
@@ -177,31 +181,73 @@ def tailscale_options_refused(new: object, current: object) -> str | None:
     return None
 
 
-def _options_data(data: object) -> bool:
-    return isinstance(data, dict) and set(data) == {"options"} and isinstance(data["options"], dict)
+def _options_data(data: object, field: str = "options") -> bool:
+    return isinstance(data, dict) and set(data) == {field} and isinstance(data[field], dict)
 
 
-# Add-ons whose options Homecraft may write -> the check of a write against
-# the live options (ws_proxy reads them from the Supervisor just before).
-ADDON_OPTIONS_CHECKS = {TAILSCALE_ADDON: tailscale_options_refused}
+# Frigate (homecraft#968): installed from its own add-on repository, with the
+# WebRTC port 8555 unmapped (go2rtc has it). Mosquitto for the integration's MQTT.
+FRIGATE = "ccab4aaf_frigate"
+MOSQUITTO = "core_mosquitto"
+ADDON_REPOSITORIES = frozenset({"https://github.com/blakeblackshear/frigate-hass-addons"})
+FRIGATE_CLEARED_PORTS = frozenset({"8555/tcp", "8555/udp"})
+FRIGATE_URL = "http://ccab4aaf-frigate:5000"
+
+
+def frigate_network_refused(new: object, current: object) -> str | None:
+    """`POST /addons/ccab4aaf_frigate/options` data (`{"network": {...}}`, the
+    full port map) against `current` (`network` of its info just before): the
+    same ports, FRIGATE_CLEARED_PORTS unmapped (None), every other one as it is."""
+    if not _options_data(new, "network"):
+        return "tvar dat"
+    if not isinstance(current, dict):
+        return "neznámé aktuální porty"
+    network = new["network"]
+    for port in [*current, *(p for p in network if p not in current)]:
+        if port not in network or port not in current:
+            return f"port {short(port)}"
+        wanted = None if port in FRIGATE_CLEARED_PORTS else current[port]
+        if canonical(network[port]) != canonical(wanted):
+            return f"port {short(port)}: {short(network[port])}"
+    return None
+
+
+# Add-ons whose options Homecraft may write -> (the field of its info and of
+# the written data, the check of a write against the live value; ws_proxy
+# reads it from the Supervisor just before).
+ADDON_OPTIONS_CHECKS = {
+    TAILSCALE_ADDON: ("options", tailscale_options_refused),
+    FRIGATE: ("network", frigate_network_refused),
+}
 _OPTIONS_RE = re.compile(r"/addons/([a-z0-9_]+)/options")
 
 
 def addon_options_check(endpoint: object):
-    """(slug, its check) for an add-on options endpoint, else None."""
+    """(slug, field, check) for an add-on options endpoint, else None."""
     m = _OPTIONS_RE.fullmatch(endpoint) if isinstance(endpoint, str) else None
     slug = m.group(1) if m else None
-    return (slug, ADDON_OPTIONS_CHECKS[slug]) if slug in ADDON_OPTIONS_CHECKS else None
+    return (slug, *ADDON_OPTIONS_CHECKS[slug]) if slug in ADDON_OPTIONS_CHECKS else None
 
 
 # Add-ons features reach (library `"type": "addon"`); the ones with
 # `install: true` may also be installed and started (addon_install).
 ADDONS = frozenset(
-    {"a0d7b954_nodered", "a889bffc_go2rtc", "a0d7b954_influxdb", "a0d7b954_grafana", *TAILSCALE}
+    {
+        NODE_RED,
+        GO2RTC,
+        "a0d7b954_influxdb",
+        "a0d7b954_grafana",
+        *TAILSCALE,
+        FRIGATE,
+        MOSQUITTO,
+    }
 )
-INSTALLABLE = frozenset({"a0d7b954_influxdb", "a0d7b954_grafana", *TAILSCALE})
+INSTALLABLE = frozenset({"a0d7b954_influxdb", "a0d7b954_grafana", *TAILSCALE, FRIGATE, MOSQUITTO})
+_INFO_RE = re.compile(r"/addons/([a-z0-9_]+)/info")
+# Add-ons whose info reaches Homecraft with `options` (addon_options compares them).
+OPTIONS_READ = TAILSCALE
 _SUPERVISOR = [
-    (re.compile(r"/addons/([a-z0-9_]+)/info"), "get", ADDONS),
+    (_INFO_RE, "get", ADDONS),
     (re.compile(r"/store/addons/([a-z0-9_]+)"), "get", ADDONS),  # file_channels.addon_info
     (re.compile(r"/store/addons/([a-z0-9_]+)/install"), "post", INSTALLABLE),
     (re.compile(r"/addons/([a-z0-9_]+)/start"), "post", INSTALLABLE),
@@ -209,7 +255,20 @@ _SUPERVISOR = [
     (_OPTIONS_RE, "post", frozenset(ADDON_OPTIONS_CHECKS)),
     (re.compile(r"/ingress/session()"), "post", frozenset({""})),
     (re.compile(r"/host/info()"), "get", frozenset({""})),  # the inventory: HA's hostname
+    (re.compile(r"/store/repositories()"), "get", frozenset({""})),  # POST: ws_allowed
 ]
+
+
+def supervisor_reply(endpoint: object, result: object) -> object:
+    """What of a Supervisor answer goes back to Homecraft: an add-on's info
+    without its `options` (Mosquitto's logins and passwords...), except for an
+    add-on whose options Homecraft writes (it compares them first)."""
+    m = _INFO_RE.fullmatch(endpoint) if isinstance(endpoint, str) else None
+    if not m or not isinstance(result, dict):
+        return result
+    if m.group(1) in OPTIONS_READ:
+        return result
+    return {k: v for k, v in result.items() if k != "options"}
 
 
 def _supervisor_allowed(endpoint: object, method: object) -> bool:
@@ -319,9 +378,14 @@ def ws_allowed(msg: object) -> bool:
             return _schedule_edit_allowed(msg.get("service_data"))
         return service in RELOAD_SERVICES and "service_data" not in msg and "target" not in msg
     if t == "supervisor/api":
-        if _OPTIONS_RE.fullmatch(str(msg.get("endpoint"))) and not _options_data(msg.get("data")):
-            return False  # the full options only; ws_proxy compares them with the live ones
-        return _supervisor_allowed(msg.get("endpoint"), msg.get("method"))
+        endpoint, data = msg.get("endpoint"), msg.get("data")
+        if endpoint == "/store/repositories" and msg.get("method") == "post":
+            if not (isinstance(data, dict) and set(data) == {"repository"}):
+                return False
+            return isinstance(data["repository"], str) and data["repository"] in ADDON_REPOSITORIES
+        if (found := addon_options_check(endpoint)) and not _options_data(data, found[1]):
+            return False  # the full value only; ws_proxy compares it with the live one
+        return _supervisor_allowed(endpoint, msg.get("method"))
     return False
 
 
@@ -355,6 +419,11 @@ FLOW_FIELDS = {
     "browser_mod": {},
     "ping": {"host": _text},  # 1.1.1.1 or a listed LAN device: flow_step_allowed
     "holiday": {"country": _text},
+    # cameras (homecraft#968): the Frigate add-on only, no credentials or auth_mode
+    "frigate": {
+        "url": lambda v: v == FRIGATE_URL,
+        "validate_ssl": lambda v: isinstance(v, bool),
+    },
     # no db_url: the recorder's database only
     "sql": {
         "name": _text,
@@ -378,12 +447,12 @@ _CORE = [
 INGRESS_RE = re.compile(r"/api/hassio_ingress/([A-Za-z0-9_-]+)(/.*)?")
 # What the backend's add-on clients send through ingress, per add-on.
 INGRESS_ROUTES = {
-    "a0d7b954_nodered": [  # node_red.py
+    NODE_RED: [  # node_red.py
         ("GET", "/flows"),
         ("POST", "/flows"),
         ("GET", "/nodes"),
     ],
-    "a889bffc_go2rtc": [  # go2rtc.py
+    GO2RTC: [  # go2rtc.py
         ("GET", "/api"),
         ("GET", "/api/streams"),
         ("GET", "/api/config"),
@@ -402,6 +471,12 @@ INGRESS_ROUTES = {
     "a0d7b954_influxdb": [  # influxdb_admin.IngressInfluxAdmin (Chronograf)
         ("GET", "/chronograf/v1/sources"),
         ("POST", rf"/chronograf/v1/sources/{_SEG}/proxy"),
+    ],
+    FRIGATE: [  # frigate.py (homecraft#967); ?save_option= is not checked
+        ("GET", "/api/version"),
+        ("GET", "/api/config/raw"),
+        ("POST", "/api/config/save"),
+        ("POST", "/api/restart"),
     ],
 }
 
@@ -435,7 +510,14 @@ def http_target(method: str, path: str, body: bytes | None = None) -> tuple[str,
         return ("ingress", m.group(1), m.group(2) or "/")
     if route == FLOW:
         data = _json(body)
-        ok = method == "POST" and isinstance(data, dict) and data.get("handler") in FLOW_HANDLERS
+        # only {"handler"} (config_flow.run_flow): never `entry_id` / `source`,
+        # which reconfigure or reauth the user's own entry
+        ok = (
+            method == "POST"
+            and isinstance(data, dict)
+            and set(data) == {"handler"}
+            and data["handler"] in FLOW_HANDLERS
+        )
         return ("core", path, "") if ok else None
     if m := _FLOW_STEP_RE.fullmatch(route):
         return ("flow", m.group(1), "") if method in ("POST", "DELETE") else None

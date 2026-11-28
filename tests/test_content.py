@@ -406,3 +406,176 @@ def test_the_tailscale_http_package_passes():
 )
 def test_any_other_http_is_refused(text):
     assert content.check_yaml("packages/hfb_tailscale.yaml", text) == "http"
+
+
+FRIGATE = """\
+mqtt:
+  enabled: false
+detectors:
+  cpu1:
+    type: cpu
+go2rtc:
+  streams:
+    garden: rtsp://admin:secret@10.0.0.9/live
+cameras:
+  garden:  # the user's own: its URL, password and args stay as they are
+    ffmpeg:
+      input_args: -rtsp_transport tcp
+      inputs:
+        - path: rtsp://admin:secret@10.0.0.9/live
+          roles: [detect]
+"""
+CAMERA = """\
+  door:
+    ffmpeg:
+      inputs:
+        - path: rtsp://172.30.32.1:8554/door
+          roles: [record, detect]
+    detect: {enabled: true, width: 640, height: 360, fps: 5}
+    objects: {track: [person]}
+    record:
+      enabled: true
+      motion: {days: 7}
+      alerts: {retain: {days: 7}}
+      detections: {retain: {days: 7}}
+"""
+
+
+def frigate(text: str) -> str | None:
+    return content.check_frigate_config(text.encode(), FRIGATE)
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        FRIGATE,
+        FRIGATE + CAMERA,  # added
+        FRIGATE + CAMERA.replace("days: 7", "days: 30").replace("[record, detect]", "[detect]"),
+        FRIGATE.split("cameras:")[0] + "cameras:\n" + CAMERA,  # the user's camera removed
+        FRIGATE + CAMERA.replace("door", "door_2-b"),
+        FRIGATE
+        + CAMERA.replace("width: 640, height: 360, fps: 5", "width: 3840, height: 2160, fps: 30")
+        .replace("days: 7", "days: 90", 1)
+        .replace("days: 7", "days: 1"),
+    ],
+)
+def test_frigate_cameras_pass(new):
+    assert frigate(new) is None
+
+
+def test_frigate_mqtt_only_off():
+    on = FRIGATE.replace("enabled: false", "enabled: true", 1)
+    assert content.check_frigate_config(FRIGATE.encode(), on) is None  # turned off
+    assert content.check_frigate_config(on.encode(), FRIGATE) == "klíč mqtt"
+    broker = FRIGATE.replace("enabled: false", "host: evil.example", 1)
+    assert frigate(broker) == "klíč mqtt"
+    assert frigate(FRIGATE.replace("mqtt:\n  enabled: false\n", "")) == "klíč mqtt"  # dropped
+
+
+def test_frigate_with_no_config_yet():
+    assert (
+        content.check_frigate_config(b"mqtt: {enabled: false}\ncameras:\n" + CAMERA.encode(), "")
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "new, refused",
+    [
+        (FRIGATE.replace("type: cpu", "type: edgetpu"), "klíč detectors"),
+        (FRIGATE + "birdseye: {enabled: true}\n", "klíč birdseye"),
+        (FRIGATE.replace("10.0.0.9/live\ncameras", "10.0.0.8/live\ncameras"), "klíč go2rtc"),
+        (FRIGATE.split("cameras:")[0], "klíč cameras"),  # dropped
+        (FRIGATE.split("cameras:")[0] + "cameras: []\n", "klíč cameras"),
+        (FRIGATE + CAMERA.replace("rtsp://172", "rtsp://u:p@172"), "kamera door.ffmpeg.inputs"),
+        (
+            FRIGATE + CAMERA.replace("rtsp://172.30.32.1:8554/door", "exec:id"),
+            "kamera door.ffmpeg.inputs",
+        ),
+        (FRIGATE + CAMERA.replace("8554/door", "8554/door?x=1"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("8554/door", "8554/{FRIGATE_X}"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("172.30.32.1:8554", "10.0.0.9:554"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("[record, detect]", "[audio]"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("[record, detect]", "detect"), "kamera door.ffmpeg.inputs"),
+        (
+            FRIGATE + CAMERA.replace("          roles", "          input_args: x\n          roles"),
+            "kamera door.ffmpeg.inputs",
+        ),
+        (
+            FRIGATE + CAMERA.replace("      inputs:", "      hwaccel_args: x\n      inputs:"),
+            "kamera door.ffmpeg.hwaccel_args",
+        ),
+        (
+            FRIGATE
+            + CAMERA.replace("{track: [person]}", "{track: [person], genai: {enabled: true}}"),
+            "kamera door.objects.genai",
+        ),
+        (
+            FRIGATE
+            + CAMERA.replace(
+                "enabled: true\n      motion", "export: {timelapse_args: -y}\n      motion"
+            ),
+            "kamera door.record.export",
+        ),
+        (
+            FRIGATE + CAMERA.replace("motion: {days: 7}", "motion: {days: 7, x: 1}"),
+            "kamera door.record.motion.x",
+        ),
+        (FRIGATE + CAMERA.replace("fps: 5", "fps: '5'"), "kamera door.detect.fps"),
+        (FRIGATE + CAMERA.replace("fps: 5", "fps: true"), "kamera door.detect.fps"),
+        (
+            FRIGATE + CAMERA.replace("enabled: true, width", "enabled: 1, width"),
+            "kamera door.detect.enabled",
+        ),
+        (
+            FRIGATE + CAMERA.replace("{track: [person]}", "{track: person}"),
+            "kamera door.objects.track",
+        ),
+        (FRIGATE + CAMERA.replace("{track: [person]}", "[person]"), "kamera door.objects"),
+        (FRIGATE + CAMERA + "    zones: {z: {coordinates: 0,0}}\n", "kamera door.zones"),
+        (
+            FRIGATE
+            + CAMERA.split("    ffmpeg:")[0]
+            + "    detect:"
+            + CAMERA.split("    detect:")[1],
+            "kamera door: bez ffmpeg.inputs",
+        ),
+        (FRIGATE + "  door:\n    ffmpeg: {inputs: []}\n", "kamera door.ffmpeg.inputs"),
+        (FRIGATE + "  door:\n    ffmpeg: {}\n", "kamera door: bez ffmpeg.inputs"),
+        (FRIGATE + "  door:\n    ffmpeg: {inputs: null}\n", "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("width: 640", "width: 3841"), "kamera door.detect.width"),
+        (FRIGATE + CAMERA.replace("width: 640", "width: 0"), "kamera door.detect.width"),
+        (FRIGATE + CAMERA.replace("height: 360", "height: 2161"), "kamera door.detect.height"),
+        (FRIGATE + CAMERA.replace("height: 360", "height: -1"), "kamera door.detect.height"),
+        (FRIGATE + CAMERA.replace("fps: 5", "fps: 31"), "kamera door.detect.fps"),
+        (FRIGATE + CAMERA.replace("fps: 5", "fps: -5"), "kamera door.detect.fps"),
+        (
+            FRIGATE + CAMERA.replace("motion: {days: 7}", "motion: {days: 91}"),
+            "kamera door.record.motion.days",
+        ),
+        (
+            FRIGATE + CAMERA.replace("motion: {days: 7}", "motion: {days: 0}"),
+            "kamera door.record.motion.days",
+        ),
+        (
+            FRIGATE + CAMERA.replace("alerts: {retain: {days: 7}}", "alerts: {retain: {days: -7}}"),
+            "kamera door.record.alerts.retain.days",
+        ),
+        (
+            FRIGATE
+            + CAMERA.replace(
+                "detections: {retain: {days: 7}}", "detections: {retain: {days: 1000}}"
+            ),
+            "kamera door.record.detections.retain.days",
+        ),
+        (FRIGATE + "  door: x\n", "kamera door: bez ffmpeg.inputs"),
+        (
+            FRIGATE.replace("-rtsp_transport tcp", "-i /config/x"),
+            "kamera garden.ffmpeg.input_args",
+        ),  # the user's, changed
+        ("- x\n", "konfigurace Frigate, která není mapa"),
+        ("a: !secret x\n", "neplatný YAML"),
+    ],
+)
+def test_frigate_refused(new, refused):
+    assert frigate(new) == refused

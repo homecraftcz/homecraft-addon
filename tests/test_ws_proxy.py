@@ -19,6 +19,7 @@ RESOURCES = [  # lovelace/resources
     {"id": "hacs", "type": "module", "url": "/hacsfiles/heating-card/heating-card.js?hacstag=1"},
 ]
 TAILSCALE_OPTIONS = {"advertise_routes": [], "share_homeassistant": "disabled", "exit_node": False}
+FRIGATE_NETWORK = {"5000/tcp": None, "8555/tcp": 8555, "8555/udp": 8555}
 
 
 @contextlib.asynccontextmanager
@@ -75,6 +76,10 @@ async def fake_ha(monkeypatch, token="t0k"):
         data = {"ingress_url": url}
         if slug == "a0d7b954_tailscale":
             data["options"] = TAILSCALE_OPTIONS
+        if slug == "ccab4aaf_frigate":
+            data["network"] = FRIGATE_NETWORK
+        if slug == "core_mosquitto":
+            data["options"] = {"logins": [{"username": "u", "password": "secret"}]}
         return web.json_response({"result": "ok", "data": data})
 
     async def addon_options(request):  # the Supervisor
@@ -322,7 +327,7 @@ def test_http_ingress_per_addon_routes(monkeypatch):
                 assert e.value.code == "not_allowed"
             # the unknown tokens asked the Supervisor once (rate limit), not per request
             asked = [s for s in seen if "supervisor" in s]
-            assert len(asked) == len(http_proxy.policy.ADDONS)
+            assert len(asked) == len(http_proxy.policy.INGRESS_ROUTES)
 
     asyncio.run(scenario())
 
@@ -529,6 +534,62 @@ def test_tailscale_options_only_the_allowed_keys_change(monkeypatch):
             target = "supervisor/api post /addons/a0d7b954_tailscale/options"
             refusals = [(r["target"], r["code"]) for r in audit.recent() if not r["ok"]]
             assert refusals == [(target, "refused_content")] * 2
+            await sessions.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_frigate_network_checked_against_the_live_port_map(monkeypatch):
+    """homecraft#966: the full map from the add-on's info, only 8555 unmapped."""
+
+    async def scenario():
+        async with fake_ha(monkeypatch) as (seen, _), aiohttp.ClientSession() as http:
+            pushed: list[dict] = []
+
+            async def push(data):
+                pushed.append(data)
+
+            monkeypatch.setattr(settings, "SUPERVISOR_URL", settings.HA_URL)
+            sessions = ws_proxy.Sessions(http, push)
+            sid = (await sessions.open())["session"]
+            ok = {**FRIGATE_NETWORK, "8555/tcp": None, "8555/udp": None}
+            post = {"type": "supervisor/api", "method": "post"}
+            post["endpoint"] = "/addons/ccab4aaf_frigate/options"
+            bad = {**ok, "5000/tcp": 5000}
+            assert await sessions.send(sid, {"id": 1, **post, "data": {"network": bad}}) is None
+            assert await sessions.send(sid, {"id": 2, **post, "data": {"network": ok}}) is None
+            await _until(pushed, 2)
+            replies = {p["msg"]["id"]: p["msg"] for p in pushed}
+            assert replies[1]["error"]["code"] == "refused_content"
+            assert "port '5000/tcp': 5000" in replies[1]["error"]["message"]
+            assert replies[2]["success"] is True
+            written = [c for c in seen if "options" in c]
+            assert written == [{"options": "ccab4aaf_frigate", "data": {"network": ok}}]
+            await sessions.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_addon_info_options_are_not_passed_on(monkeypatch):
+    """Mosquitto's info carries its logins' passwords: Homecraft gets no options."""
+
+    async def scenario():
+        async with fake_ha(monkeypatch) as _, aiohttp.ClientSession() as http:
+            pushed: list[dict] = []
+
+            async def push(data):
+                pushed.append(data)
+
+            monkeypatch.setattr(settings, "SUPERVISOR_URL", settings.HA_URL)
+            sessions = ws_proxy.Sessions(http, push)
+            sid = (await sessions.open())["session"]
+            for i, slug in enumerate(("core_mosquitto", "a0d7b954_tailscale"), 1):
+                info = {"id": i, "type": "supervisor/api", "endpoint": f"/addons/{slug}/info"}
+                assert await sessions.send(sid, info) is None
+            await _until(pushed, 2)
+            replies = {p["msg"]["id"]: p["msg"]["result"] for p in pushed}
+            assert "options" not in replies[1] and "ingress_url" in replies[1]
+            assert replies[2]["options"] == TAILSCALE_OPTIONS
             await sessions.close_all()
 
     asyncio.run(scenario())

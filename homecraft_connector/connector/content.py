@@ -1,7 +1,7 @@
 """The content check (Security, level 2): what Homecraft may write, on top of
 where (policy.py). Nothing that runs commands or sends data out gets into HA:
 YAML packages, automation/script configs over REST, Node-RED flows and the
-go2rtc config through ingress. Conservative on purpose, never widened by the
+go2rtc and Frigate configs through ingress. Conservative on purpose, never widened by the
 options. Pure functions, no I/O; each check returns the refused item or None."""
 
 import json
@@ -10,7 +10,7 @@ from collections import Counter
 
 import yaml
 
-from .policy import OpError, canonical
+from .policy import OpError, canonical, short
 
 # Top-level integrations that run commands, send data out or serve code.
 FORBIDDEN_KEYS = frozenset(
@@ -101,8 +101,62 @@ CALL_SERVICE_VERSION = 7
 # expr: run commands) ever changes through Homecraft.
 GO2RTC_KEYS = frozenset({"webrtc"})
 
-NODE_RED = "a0d7b954_nodered"
-GO2RTC = "a889bffc_go2rtc"
+# Frigate's config (frigate_config, homecraft#967/#968): only `mqtt` (to
+# FRIGATE_MQTT_OFF) and cameras. A camera Homecraft adds or changes is exactly
+# library/cameras' shape (FRIGATE_CAMERA, any other key at any depth refused:
+# ffmpeg args, hwaccel, genai...) and takes the go2rtc restream on the HA host,
+# never a camera's own URL, password or exec:.
+FRIGATE_MQTT_OFF = canonical({"enabled": False})
+FRIGATE_ROLES = frozenset({"record", "detect"})
+FRIGATE_INPUT_RE = re.compile(r"rtsp://172\.30\.32\.1:8554/[A-Za-z0-9_-]+")
+
+
+def _int(low: int, high: int):
+    """An int (not a bool) within low..high."""
+    return lambda v: isinstance(v, int) and not isinstance(v, bool) and low <= v <= high
+
+
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _bool(v: object) -> bool:
+    return isinstance(v, bool)
+
+
+def _inputs_ok(inputs: object) -> bool:
+    return (
+        isinstance(inputs, list)
+        and bool(inputs)
+        and all(
+            isinstance(i, dict)
+            and i.keys() == {"path", "roles"}
+            and isinstance(i["path"], str)
+            and FRIGATE_INPUT_RE.fullmatch(i["path"])
+            and _strings(i["roles"])
+            and set(i["roles"]) <= FRIGATE_ROLES
+            for i in inputs
+        )
+    )
+
+
+_DAYS = {"days": _int(1, 90)}
+FRIGATE_CAMERA = {
+    "ffmpeg": {"inputs": _inputs_ok},
+    "detect": {
+        "enabled": _bool,
+        "width": _int(1, 3840),
+        "height": _int(1, 2160),
+        "fps": _int(1, 30),
+    },
+    "objects": {"track": _strings},
+    "record": {
+        "enabled": _bool,
+        "motion": _DAYS,
+        "alerts": {"retain": _DAYS},
+        "detections": {"retain": _DAYS},
+    },
+}
 
 
 def refused(where: str, what: str) -> OpError:
@@ -321,10 +375,6 @@ def check_nodered_flows(body: bytes | None, current: object) -> str | None:
 _VAR_RE = re.compile(r"\$\{[^}]*\}")
 
 
-def _strings(value: object) -> bool:
-    return isinstance(value, list) and all(isinstance(v, str) for v in value)
-
-
 def _webrtc_ok(value: object) -> bool:
     """`webrtc` as library/go2rtc writes it: listen, candidates, ice_servers[].urls."""
     if not isinstance(value, dict) or not value.keys() <= {"listen", "candidates", "ice_servers"}:
@@ -358,4 +408,56 @@ def check_go2rtc_config(body: bytes | None, current: str) -> str | None:
     for key in [*old, *(k for k in new if k not in old)]:
         if key not in GO2RTC_KEYS and (key not in new or key not in old or new[key] != old[key]):
             return f"klíč {key}"
+    return None
+
+
+def _shape_refused(value: object, shape: object, where: str) -> str | None:
+    """`value` against `shape` (a dict of allowed keys, or a check of a leaf):
+    the first path that does not fit, None when it does."""
+    if callable(shape):
+        return None if shape(value) else where
+    if not isinstance(value, dict):
+        return where
+    for key, item in value.items():
+        if key not in shape:
+            return f"{where}.{short(key)}"
+        if found := _shape_refused(item, shape[key], f"{where}.{key}"):
+            return found
+    return None
+
+
+def _frigate_camera_refused(name: object, cam: object) -> str | None:
+    where = f"kamera {short(name)}"
+    ffmpeg = cam.get("ffmpeg") if isinstance(cam, dict) else None
+    if not isinstance(ffmpeg, dict) or "inputs" not in ffmpeg:  # _inputs_ok: a non-empty list
+        return f"{where}: bez ffmpeg.inputs"
+    return _shape_refused(cam, FRIGATE_CAMERA, where)
+
+
+def check_frigate_config(body: bytes | None, current: str) -> str | None:
+    """POST /api/config/save rewrites Frigate's whole config: against `current`
+    (GET /api/config/raw just before, "" when there is none) only `mqtt` may
+    change, to `{enabled: false}`, and cameras be added, changed (each passing
+    _frigate_camera_refused) or removed. Every other key stays as it is."""
+    try:
+        new = yaml.safe_load((body or b"").decode()) or {}
+        old = yaml.safe_load(current) or {}
+    except (yaml.YAMLError, UnicodeDecodeError):
+        return "neplatný YAML"
+    if not isinstance(new, dict) or not isinstance(old, dict):
+        return "konfigurace Frigate, která není mapa"
+    for key in [*old, *(k for k in new if k not in old)]:
+        if key in new and key in old and canonical(new[key]) == canonical(old[key]):
+            continue
+        if key == "mqtt" and canonical(new.get("mqtt")) == FRIGATE_MQTT_OFF:
+            continue
+        if key == "cameras" and isinstance(cams := new.get("cameras"), dict):
+            live = old.get("cameras") if isinstance(old.get("cameras"), dict) else {}
+            for name, cam in cams.items():
+                if name in live and canonical(cam) == canonical(live[name]):
+                    continue  # the user's own camera, untouched
+                if found := _frigate_camera_refused(name, cam):
+                    return found
+            continue
+        return f"klíč {short(key)}"
     return None
