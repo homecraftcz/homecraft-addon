@@ -256,18 +256,18 @@ class Sessions:
         return await asyncio.to_thread(content.check_dashboard, config, live)
 
     async def _addon_options_refused(self, msg: dict) -> policy.OpError | None:
-        """An add-on options write against the add-on's live options, read
-        from the Supervisor just before; a failed read refuses it."""
+        """An add-on options write against the add-on's live options (or port
+        map), read from the Supervisor just before; a failed read refuses it."""
         found = policy.addon_options_check(msg["endpoint"])
         if found is None:
             return None
-        slug, check = found
+        slug, field, check = found
         info = await self._supervisor({"id": None, "endpoint": f"/addons/{slug}/info"})
         result = info.get("result") if info.get("success") else None
-        if not isinstance(result, dict) or not isinstance(result.get("options"), dict):
+        if not isinstance(result, dict) or not isinstance(result.get(field), dict):
             what = "volby bez čtení aktuálních"
         else:
-            what = check(msg.get("data"), result["options"])
+            what = check(msg.get("data"), result[field])
         return content.refused(f"supervisor/api {msg['endpoint']}", what) if what else None
 
     async def _own_resource(self, msg: dict) -> bool:

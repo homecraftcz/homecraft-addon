@@ -7,6 +7,7 @@ from connector.policy import (
     file_allowed,
     flow_step_allowed,
     flow_step_host,
+    frigate_network_refused,
     http_target,
     ingress_allowed,
     tailscale_options_refused,
@@ -39,6 +40,7 @@ SET_TEMP = {
     "service_data": {"temperature": 21},
 }
 
+FRIGATE_REPO = "https://github.com/blakeblackshear/frigate-hass-addons"
 WS_ALLOWED = [
     {"type": "get_states"},
     {"id": 3, "type": "config_entries/update", "entry_id": "01J", "pref_disable_polling": True},
@@ -124,8 +126,22 @@ WS_ALLOWED = [
         "repository": "194140521",
         "version": "v3.4.2",
     },
+    # Frigate (homecraft#968)
+    sup("/store/repositories", "get"),
+    sup("/store/repositories"),
+    {**sup("/store/repositories", "post"), "data": {"repository": FRIGATE_REPO}},
+    sup("/addons/ccab4aaf_frigate/info"),
+    sup("/store/addons/ccab4aaf_frigate", "get"),
+    sup("/store/addons/ccab4aaf_frigate/install", "post"),
+    sup("/addons/ccab4aaf_frigate/start", "post"),
+    {**sup("/addons/ccab4aaf_frigate/options", "post"), "data": {"network": {}}},
+    sup("/addons/core_mosquitto/info"),
+    sup("/store/addons/core_mosquitto/install", "post"),
+    sup("/addons/core_mosquitto/start", "post"),
+    {"id": 9, "type": "hacs/repository/download", "repository": "311536795", "version": "v5.15.7"},
 ]
 
+REPO_ADD = sup("/store/repositories", "post")
 HACS_DL = {"id": 9, "type": "hacs/repository/download", "repository": "286186485"}
 MP_INSTALL = {"id": 9, "type": "marketplace/repository/install", "repository": "286186485"}
 
@@ -260,6 +276,27 @@ WS_REFUSED = [
     {"id": 9, "type": "marketplace/warning/accept", "x": 1},
     {"id": 9, "type": "marketplace/repository/uninstall", "repository": "286186485"},
     {"id": 9, "type": "marketplace/repositories/add", "repository": "x/y"},
+    # Frigate (homecraft#968)
+    REPO_ADD,  # no data
+    {**REPO_ADD, "data": {"repository": "https://github.com/evil/addons"}},
+    {**REPO_ADD, "data": {"repository": FRIGATE_REPO + ".git"}},
+    {**REPO_ADD, "data": {"repository": FRIGATE_REPO, "x": 1}},
+    {**REPO_ADD, "data": {"repository": [FRIGATE_REPO]}},
+    {**REPO_ADD, "data": [FRIGATE_REPO]},
+    {**sup("/store/repositories", "put"), "data": {"repository": FRIGATE_REPO}},
+    sup("/store/repositories/abc123", "delete"),
+    sup("/store/addons/ccab4aaf_frigate_fa/install", "post"),
+    sup("/addons/ccab4aaf_frigate/restart", "post"),
+    sup("/addons/ccab4aaf_frigate/stop", "post"),
+    sup("/addons/ccab4aaf_frigate/options", "post"),  # no data
+    {**sup("/addons/ccab4aaf_frigate/options", "post"), "data": {"options": {}}},
+    {**sup("/addons/ccab4aaf_frigate/options", "post"), "data": {"network": {}, "options": {}}},
+    {**sup("/addons/ccab4aaf_frigate/options", "post"), "data": {"network": []}},
+    {**sup("/addons/a0d7b954_tailscale/options", "post"), "data": {"network": {}}},
+    {**sup("/addons/core_mosquitto/options", "post"), "data": {"options": {}}},
+    {**sup("/addons/core_mosquitto/options", "post"), "data": {"network": {}}},
+    {**HACS_DL, "repository": "311536795", "version": "v5.15.6"},
+    {**MP_INSTALL, "repository": "311536795", "version": "v5.16.0"},
 ]
 
 
@@ -329,6 +366,7 @@ def test_http_target(method, path, body, expected):
 
 NODERED, GO2RTC = "a0d7b954_nodered", "a889bffc_go2rtc"
 GRAFANA, INFLUXDB = "a0d7b954_grafana", "a0d7b954_influxdb"
+FRIGATE = "ccab4aaf_frigate"
 INGRESS = [
     (NODERED, "GET", "/flows", True),
     (NODERED, "POST", "/flows", True),
@@ -360,6 +398,16 @@ INGRESS = [
     (INFLUXDB, "POST", "/chronograf/v1/sources/1/proxy", True),
     (INFLUXDB, "DELETE", "/chronograf/v1/sources/1", False),
     (INFLUXDB, "POST", "/chronograf/v1/users", False),
+    (FRIGATE, "GET", "/api/version", True),
+    (FRIGATE, "GET", "/api/config/raw", True),
+    (FRIGATE, "POST", "/api/config/save", True),
+    (FRIGATE, "POST", "/api/restart", True),
+    (FRIGATE, "GET", "/api/config", False),
+    (FRIGATE, "PUT", "/api/config/set", False),
+    (FRIGATE, "GET", "/api/config/raw_paths", False),  # camera URLs unmasked
+    (FRIGATE, "POST", "/api/export/cam/start/1/end/2", False),
+    (FRIGATE, "GET", "/api/events", False),
+    ("core_mosquitto", "GET", "/", False),
     ("core_ssh", "GET", "/", False),
     (NODERED, "GET", "/api/streams", False),  # another add-on's route
 ]
@@ -412,6 +460,13 @@ OPTIONS = {"unit_of_measurement": "MiB", "device_class": "data_size", "state_cla
         ("ping", {"next_step_id": "x"}, False),
         ("influxdb", {}, False),  # its steps go through flow_step_host
         ("ssh", {}, False),
+        ("frigate", {"url": "http://ccab4aaf-frigate:5000"}, True),
+        ("frigate", {"url": "http://ccab4aaf-frigate:5000", "validate_ssl": False}, True),
+        ("frigate", {"url": "http://evil.example:5000"}, False),
+        ("frigate", {"url": "http://ccab4aaf-frigate:5000/"}, False),
+        ("frigate", {"url": "http://ccab4aaf-frigate:5000", "validate_ssl": "no"}, False),
+        ("frigate", {"url": "http://ccab4aaf-frigate:5000", "password": "x"}, False),
+        ("frigate", {"url": "http://ccab4aaf-frigate:5000", "auth_mode": "bearer"}, False),
     ],
 )
 def test_flow_step_allowed(handler, body, expected):
@@ -552,3 +607,43 @@ def test_tailscale_refusal_does_not_echo_long_values():
     assert len(found) < 80 and found.endswith("…")
     found = tailscale_options_refused({"options": {**TS_CURRENT, "k" * 500: 1}}, TS_CURRENT)
     assert len(found) < 80
+
+
+FRIGATE_PORTS = {"5000/tcp": None, "8554/tcp": None, "8555/tcp": 8555, "8555/udp": 8555}
+CLEARED = {**FRIGATE_PORTS, "8555/tcp": None, "8555/udp": None}
+
+
+@pytest.mark.parametrize(
+    "current",
+    [FRIGATE_PORTS, CLEARED, {**FRIGATE_PORTS, "5000/tcp": 5000}, {"1984/tcp": None}],
+)
+def test_frigate_network_clears_only_8555(current):
+    new = {k: None if k.startswith("8555/") else v for k, v in current.items()}
+    assert frigate_network_refused({"network": new}, current) is None
+
+
+@pytest.mark.parametrize(
+    "new, refused",
+    [
+        ({**CLEARED, "5000/tcp": 5000}, "port '5000/tcp': 5000"),  # opens the unauthenticated API
+        ({**CLEARED, "8555/udp": 8555}, "port '8555/udp': 8555"),
+        ({**CLEARED, "8555/tcp": 18555}, "port '8555/tcp': 18555"),
+        ({**CLEARED, "1984/tcp": 1984}, "port '1984/tcp'"),  # a port it does not have
+        ({k: v for k, v in CLEARED.items() if k != "8554/tcp"}, "port '8554/tcp'"),  # dropped
+        ({"8555/tcp": None, "8555/udp": None}, "port '5000/tcp'"),  # partial map
+        ({**CLEARED, "8555/tcp": False}, "port '8555/tcp': False"),  # type-strict
+    ],
+)
+def test_frigate_network_refused(new, refused):
+    assert frigate_network_refused({"network": new}, FRIGATE_PORTS) == refused
+
+
+@pytest.mark.parametrize(
+    "data", [CLEARED, {"options": CLEARED}, {"network": CLEARED, "x": 1}, {"network": []}, None]
+)
+def test_frigate_network_data_shape(data):
+    assert frigate_network_refused(data, FRIGATE_PORTS) == "tvar dat"
+
+
+def test_frigate_network_needs_the_current_ports():
+    assert frigate_network_refused({"network": CLEARED}, None) == "neznámé aktuální porty"

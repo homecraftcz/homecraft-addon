@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.28.0
+
+- new: Frigate u karty kamer (homecraftcz/homecraft#968): Homecraft smí přidat
+  repozitář doplňků Frigate (jen `blakeblackshear/frigate-hass-addons`),
+  nainstalovat a spustit Frigate a Mosquitto, u Frigate odebrat mapování
+  portu 8555 (ostatní porty musí zůstat), přes ingress číst a ukládat config
+  Frigate a Frigate restartovat, nainstalovat integraci Frigate v5.15.7
+  a projít její config flow jen s adresou `http://ccab4aaf-frigate:5000`.
+  Uložení configu Frigate smí změnit jen `mqtt` (na `enabled: false`)
+  a kamery; nová nebo změněná kamera bere jen restream z go2rtc
+  (`rtsp://172.30.32.1:8554/<stream>`), bez hesla, `exec:` a argumentů ffmpeg.
+  Vše ostatní kolem Frigate se odmítne.
+
 ## 0.27.0
 
 - **Topení › Doporučení** v panelu (homecraftcz/homecraft-addon#58): majitel

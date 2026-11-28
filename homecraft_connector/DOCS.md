@@ -27,7 +27,7 @@ kód obsahuje jen identifikátor doplňku a jeho veřejný klíč.
 
 ## Ingress do doplňků
 
-Homecraft nastavuje Node-RED, Grafanu, InfluxDB a go2rtc přes jejich ingress.
+Homecraft nastavuje Node-RED, Grafanu, InfluxDB, go2rtc a Frigate přes jejich ingress.
 Relaci ingressu vytvoří Home Assistant jen správci, proto doplněk potřebuje
 **Token správce Home Assistantu**: v profilu správce → **Zabezpečení** →
 **Dlouhodobé přístupové tokeny** → vytvořit, vložit do panelu (**Homecraft
@@ -354,9 +354,9 @@ panelu načíst a hodnotu přečíst může.
 Doplněk provede jen operace z pevného seznamu v jeho kódu (ne z možností ani ze
 serveru): příkazy WebSocketu, které features potřebují (registry, pomocníci,
 dashboardy, `reload` služby, `scheduler.edit`, doplňky Node-RED, go2rtc,
-InfluxDB a Grafana), několik REST adres (kontrola konfigurace, config flow
+InfluxDB, Grafana, Frigate a Mosquitto), několik REST adres (kontrola konfigurace, config flow
 integrací, které zakládá Apply: InfluxDB, SQL, Speedtest, Ping, Holiday,
-System Monitor, Scheduler a Browser Mod; Ping jen na `1.1.1.1` nebo na zařízení
+System Monitor, Scheduler, Browser Mod a Frigate; Ping jen na `1.1.1.1` nebo na zařízení
 uložené v záložce **Zařízení v síti**) a soubory jen v `packages/`,
 `custom_templates/` a `themes/` (`configuration.yaml` jen ke čtení). Cokoli
 jiného odmítne s chybou `not_allowed`.
@@ -392,8 +392,8 @@ rozběhnutou úlohu nezastaví, jen nedovolí novou.
 
 Integrace z Marketplace / HACS: doplněk smí přečíst seznam repozitářů
 (`marketplace/repositories/list`, `hacs/repositories/list`) a nechat
-Marketplace nebo HACS stáhnout jen Scheduler component a Browser Mod
-v připnuté verzi (tag vydání: v3.3.9, v3.4.2). Repozitáře i tagy jsou pevně
+Marketplace nebo HACS stáhnout jen Scheduler component, Browser Mod a Frigate
+v připnuté verzi (tag vydání: v3.3.9, v3.4.2, v5.15.7). Repozitáře i tagy jsou pevně
 v kódu doplňku, kód stahuje Marketplace / HACS z GitHubu, server Homecraftu
 žádný kód nedoručuje. Doplněk nekontroluje, zda už je integrace nainstalovaná
 (instalaci posílá backend jen u chybějící).
@@ -437,6 +437,18 @@ volby, ale jen `advertise_routes` (jen soukromé IPv4 sítě uvnitř 10.0.0.0/8,
 volby ze Supervisoru; liší-li se cokoli jiného (nebo čtení selže), zápis
 odmítne s `refused_content`. Ke čtení navíc příkaz WebSocketu `network` (síťové
 adaptéry HA) a `GET /host/info` Supervisoru (název stroje).
+
+Frigate (nahrávání u karty kamer): doplněk smí přečíst seznam repozitářů
+doplňků (`GET /store/repositories`) a přidat jediný,
+`https://github.com/blakeblackshear/frigate-hass-addons`. Doplňky Frigate
+(`ccab4aaf_frigate`) a Mosquitto (`core_mosquitto`) smí nainstalovat
+a spustit. U Frigate smí jen odebrat mapování portu WebRTC `8555/tcp`
+a `8555/udp` (ten má go2rtc): Homecraft pošle celou mapu portů, doplněk ji
+porovná s aktuální ze Supervisoru a cokoli jiného (jiný port, chybějící nebo
+nový port, volby doplňku) odmítne s `refused_content`. Přes ingress Frigate
+smí jen `GET /api/version`, `GET /api/config/raw`, `POST /api/config/save`
+a `POST /api/restart`. Config flow integrace Frigate jen s adresou
+`http://ccab4aaf-frigate:5000` (a `validate_ssl`), bez jména a hesla.
 
 ## Bezpečnost
 
@@ -504,6 +516,15 @@ verze integrace = nová verze doplňku.
   s `exec:`, `echo:`, `expr:`…) musí zůstat přesně jak jsou: nesmí se změnit,
   smazat ani vynulovat. Nová proměnná `${…}` (go2rtc ji doplní z prostředí)
   se odmítne.
+- **Frigate** (`POST /api/config/save` přepisuje celý config): doplněk si
+  nejdřív přečte aktuální (`GET /api/config/raw`). Homecraft smí změnit jen
+  `mqtt`, a to jen na `enabled: false`, a přidat, změnit nebo odebrat kamery
+  v `cameras`. Přidaná nebo změněná kamera smí mít jen `ffmpeg`, `detect`,
+  `objects` a `record`, v `ffmpeg` jen `inputs` a každý vstup jen restream
+  z go2rtc `rtsp://172.30.32.1:8554/<stream>` (bez jména a hesla, bez `exec:`)
+  s rolemi `record` / `detect`. Žádný klíč `*_args` (argumenty ffmpeg)
+  nikde v kameře. Kamery uživatele, které Homecraft nemění, a ostatní klíče
+  (`detectors`, `go2rtc`…) musí zůstat přesně jak jsou.
 
 **Co doplněk o sobě posílá** (v úvodní zprávě `hello`, aby šla žádost
 o spárování poznat): veřejný klíč, název Home Assistantu (`location_name`,

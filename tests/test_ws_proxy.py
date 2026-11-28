@@ -19,6 +19,7 @@ RESOURCES = [  # lovelace/resources
     {"id": "hacs", "type": "module", "url": "/hacsfiles/heating-card/heating-card.js?hacstag=1"},
 ]
 TAILSCALE_OPTIONS = {"advertise_routes": [], "share_homeassistant": "disabled", "exit_node": False}
+FRIGATE_NETWORK = {"5000/tcp": None, "8555/tcp": 8555, "8555/udp": 8555}
 
 
 @contextlib.asynccontextmanager
@@ -75,6 +76,8 @@ async def fake_ha(monkeypatch, token="t0k"):
         data = {"ingress_url": url}
         if slug == "a0d7b954_tailscale":
             data["options"] = TAILSCALE_OPTIONS
+        if slug == "ccab4aaf_frigate":
+            data["network"] = FRIGATE_NETWORK
         return web.json_response({"result": "ok", "data": data})
 
     async def addon_options(request):  # the Supervisor
@@ -529,6 +532,37 @@ def test_tailscale_options_only_the_allowed_keys_change(monkeypatch):
             target = "supervisor/api post /addons/a0d7b954_tailscale/options"
             refusals = [(r["target"], r["code"]) for r in audit.recent() if not r["ok"]]
             assert refusals == [(target, "refused_content")] * 2
+            await sessions.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_frigate_network_checked_against_the_live_port_map(monkeypatch):
+    """homecraft#966: the full map from the add-on's info, only 8555 unmapped."""
+
+    async def scenario():
+        async with fake_ha(monkeypatch) as (seen, _), aiohttp.ClientSession() as http:
+            pushed: list[dict] = []
+
+            async def push(data):
+                pushed.append(data)
+
+            monkeypatch.setattr(settings, "SUPERVISOR_URL", settings.HA_URL)
+            sessions = ws_proxy.Sessions(http, push)
+            sid = (await sessions.open())["session"]
+            ok = {**FRIGATE_NETWORK, "8555/tcp": None, "8555/udp": None}
+            post = {"type": "supervisor/api", "method": "post"}
+            post["endpoint"] = "/addons/ccab4aaf_frigate/options"
+            bad = {**ok, "5000/tcp": 5000}
+            assert await sessions.send(sid, {"id": 1, **post, "data": {"network": bad}}) is None
+            assert await sessions.send(sid, {"id": 2, **post, "data": {"network": ok}}) is None
+            await _until(pushed, 2)
+            replies = {p["msg"]["id"]: p["msg"] for p in pushed}
+            assert replies[1]["error"]["code"] == "refused_content"
+            assert "port '5000/tcp': 5000" in replies[1]["error"]["message"]
+            assert replies[2]["success"] is True
+            written = [c for c in seen if "options" in c]
+            assert written == [{"options": "ccab4aaf_frigate", "data": {"network": ok}}]
             await sessions.close_all()
 
     asyncio.run(scenario())

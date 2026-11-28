@@ -88,6 +88,23 @@ def _flow_done(result: dict) -> bool:
     return isinstance(reply, dict) and reply.get("type") in ("create_entry", "abort")
 
 
+# A whole-config write (ingress slug, subpath) -> the subpath that reads it live.
+LIVE_READS = {
+    (content.NODE_RED, "/flows"): "/flows",
+    (content.GO2RTC, "/api/config"): "/api/config",
+    (policy.FRIGATE, "/api/config/save"): "/api/config/raw",
+}
+
+
+def _unwrap(text: str) -> str:
+    """Frigate's /api/config/raw: the config text as a JSON string."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    return data if isinstance(data, str) else text
+
+
 class HttpProxy:
     """The `http` operation for one Homecraft connection."""
 
@@ -164,20 +181,26 @@ class HttpProxy:
     async def _check_ingress(
         self, slug: str, subpath: str, path: str, headers: object, body: bytes | None
     ) -> None:
-        """Node-RED flows and the go2rtc config are written whole: the content
-        check compares the body with what is live right now (a GET first)."""
-        if (slug, subpath) not in ((content.NODE_RED, "/flows"), (content.GO2RTC, "/api/config")):
+        """Node-RED flows and the go2rtc and Frigate configs are written whole:
+        the content check compares the body with what is live right now (a GET
+        of LIVE_READS first)."""
+        read = LIVE_READS.get((slug, subpath))
+        if read is None:
             return
-        live = await self._forward("ingress", "GET", path.split("?", 1)[0], headers, None)
+        route = path.split("?", 1)[0]
+        live = await self._forward("ingress", "GET", route[: -len(subpath)] + read, headers, None)
         status, text = live["status"], base64.b64decode(live["body_b64"]).decode(errors="replace")
-        if status != 200 and not (slug == content.GO2RTC and status == 404):  # 404: no file
-            raise policy.OpError("ha_unreachable", f"GET {subpath}: HTTP {status}")
+        if status != 200 and not (slug != content.NODE_RED and status == 404):  # 404: no file
+            raise policy.OpError("ha_unreachable", f"GET {read}: HTTP {status}")
         if slug == content.NODE_RED:
             try:
                 current = json.loads(text)
             except ValueError:
                 current = None  # nothing to compare with: every node is checked
             what = await asyncio.to_thread(content.check_nodered_flows, body, current)
+        elif slug == policy.FRIGATE:
+            current = _unwrap(text) if status == 200 else ""
+            what = await asyncio.to_thread(content.check_frigate_config, body, current)
         else:
             current = text if status == 200 else ""
             what = await asyncio.to_thread(content.check_go2rtc_config, body, current)

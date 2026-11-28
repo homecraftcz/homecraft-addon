@@ -1,7 +1,7 @@
 """The content check (Security, level 2): what Homecraft may write, on top of
 where (policy.py). Nothing that runs commands or sends data out gets into HA:
 YAML packages, automation/script configs over REST, Node-RED flows and the
-go2rtc config through ingress. Conservative on purpose, never widened by the
+go2rtc and Frigate configs through ingress. Conservative on purpose, never widened by the
 options. Pure functions, no I/O; each check returns the refused item or None."""
 
 import json
@@ -10,7 +10,7 @@ from collections import Counter
 
 import yaml
 
-from .policy import OpError, canonical
+from .policy import OpError, canonical, short
 
 # Top-level integrations that run commands, send data out or serve code.
 FORBIDDEN_KEYS = frozenset(
@@ -100,6 +100,14 @@ CALL_SERVICE_VERSION = 7
 # `webrtc`. `streams` stays the user's, so no stream source (exec:, echo:,
 # expr: run commands) ever changes through Homecraft.
 GO2RTC_KEYS = frozenset({"webrtc"})
+
+# Frigate's config (frigate_config, homecraft#967/#968): only `mqtt` (to
+# FRIGATE_MQTT_OFF) and cameras. A camera Homecraft adds or changes takes the
+# go2rtc restream on the HA host, never a camera's own URL, password or exec:.
+FRIGATE_MQTT_OFF = canonical({"enabled": False})
+FRIGATE_CAMERA_KEYS = frozenset({"ffmpeg", "detect", "objects", "record"})
+FRIGATE_ROLES = frozenset({"record", "detect"})
+FRIGATE_INPUT_RE = re.compile(r"rtsp://172\.30\.32\.1:8554/[A-Za-z0-9_-]+")
 
 NODE_RED = "a0d7b954_nodered"
 GO2RTC = "a889bffc_go2rtc"
@@ -358,4 +366,63 @@ def check_go2rtc_config(body: bytes | None, current: str) -> str | None:
     for key in [*old, *(k for k in new if k not in old)]:
         if key not in GO2RTC_KEYS and (key not in new or key not in old or new[key] != old[key]):
             return f"klíč {key}"
+    return None
+
+
+def _args_key(node: object) -> bool:
+    """A `*_args` key anywhere (ffmpeg arguments, e.g. record.export)."""
+    if isinstance(node, dict):
+        return any(str(k).endswith("_args") or _args_key(v) for k, v in node.items())
+    return isinstance(node, list) and any(map(_args_key, node))
+
+
+def _frigate_camera_refused(name: object, cam: object) -> str | None:
+    where = f"kamera {short(name)}"
+    if not isinstance(cam, dict) or not cam.keys() <= FRIGATE_CAMERA_KEYS:
+        return f"{where}: klíč"
+    if _args_key(cam):
+        return f"{where}: *_args"
+    ffmpeg = cam.get("ffmpeg")
+    inputs = ffmpeg.get("inputs") if isinstance(ffmpeg, dict) else None
+    if set(ffmpeg or ()) != {"inputs"} or not isinstance(inputs, list) or not inputs:
+        return f"{where}: ffmpeg"
+    for i in inputs:
+        if not (
+            isinstance(i, dict)
+            and i.keys() == {"path", "roles"}
+            and isinstance(i["path"], str)
+            and FRIGATE_INPUT_RE.fullmatch(i["path"])
+            and _strings(i["roles"])
+            and set(i["roles"]) <= FRIGATE_ROLES
+        ):
+            return f"{where}: vstup"
+    return None
+
+
+def check_frigate_config(body: bytes | None, current: str) -> str | None:
+    """POST /api/config/save rewrites Frigate's whole config: against `current`
+    (GET /api/config/raw just before, "" when there is none) only `mqtt` may
+    change, to `{enabled: false}`, and cameras be added, changed (each passing
+    _frigate_camera_refused) or removed. Every other key stays as it is."""
+    try:
+        new = yaml.safe_load((body or b"").decode()) or {}
+        old = yaml.safe_load(current) or {}
+    except (yaml.YAMLError, UnicodeDecodeError):
+        return "neplatný YAML"
+    if not isinstance(new, dict) or not isinstance(old, dict):
+        return "konfigurace Frigate, která není mapa"
+    for key in [*old, *(k for k in new if k not in old)]:
+        if key in new and key in old and canonical(new[key]) == canonical(old[key]):
+            continue
+        if key == "mqtt" and canonical(new.get("mqtt")) == FRIGATE_MQTT_OFF:
+            continue
+        if key == "cameras" and isinstance(cams := new.get("cameras"), dict):
+            live = old.get("cameras") if isinstance(old.get("cameras"), dict) else {}
+            for name, cam in cams.items():
+                if name in live and canonical(cam) == canonical(live[name]):
+                    continue  # the user's own camera, untouched
+                if found := _frigate_camera_refused(name, cam):
+                    return found
+            continue
+        return f"klíč {short(key)}"
     return None

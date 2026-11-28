@@ -18,7 +18,8 @@ USER_FLOWS = [
     {"id": "u_exec", "type": "exec", "z": "u_tab", "command": "ls"},
 ]
 GO2RTC_YAML = "streams:\n  cam: exec:ffmpeg -i x\nwebrtc:\n  listen: ':8555'\n"
-TOKENS = {"a0d7b954_nodered": "tokNR", "a889bffc_go2rtc": "tokG"}
+TOKENS = {"a0d7b954_nodered": "tokNR", "a889bffc_go2rtc": "tokG", "ccab4aaf_frigate": "tokF"}
+FRIGATE_YAML = "mqtt:\n  enabled: true\ncameras:\n  x:\n    ffmpeg:\n      inputs: []\n"
 
 
 @contextlib.asynccontextmanager
@@ -42,6 +43,13 @@ async def fake_ha(monkeypatch, go2rtc_status=200):
         posted.append((request.path, await request.read()))
         return web.Response()
 
+    async def frigate_raw(request):  # Frigate wraps the text in a JSON string
+        return web.json_response(FRIGATE_YAML, content_type="text/plain")
+
+    async def frigate_save(request):
+        posted.append((request.path_qs, await request.read()))
+        return web.json_response({"success": True})
+
     async def automation(request):
         if request.method == "GET":  # a1 is new, user1 the user's own
             if request.match_info["id"] != "user1":
@@ -54,6 +62,8 @@ async def fake_ha(monkeypatch, go2rtc_status=200):
     app.router.add_get("/addons/{slug}/info", addon_info)
     app.router.add_route("*", "/api/hassio_ingress/tokNR/flows", nodered)
     app.router.add_route("*", "/api/hassio_ingress/tokG/api/config", go2rtc)
+    app.router.add_get("/api/hassio_ingress/tokF/api/config/raw", frigate_raw)
+    app.router.add_post("/api/hassio_ingress/tokF/api/config/save", frigate_save)
     app.router.add_route("*", "/api/config/automation/config/{id}", automation)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -211,3 +221,16 @@ def test_local_card_head_goes_to_ha_url_without_token(monkeypatch):
         ("HEAD", "/local/homecraft/missing.js?v=1.0.0", None),
         ("GET", "/core/api/", "Bearer t"),
     ]
+
+
+def test_frigate_config_checked_against_the_raw_config(monkeypatch):
+    async def scenario():
+        async with fake_ha(monkeypatch) as (proxy, posted):
+            path = "/api/hassio_ingress/tokF/api/config/save?save_option=saveonly"
+            off = FRIGATE_YAML.replace("enabled: true", "enabled: false").encode()
+            assert (await proxy.handle(post(path, off)))["status"] == 200
+            message = await refused(proxy, post(path, off + b"detectors: {x: {type: cpu}}\n"))
+            assert message.startswith("ccab4aaf_frigate/api/config/save: klíč detectors")
+            assert posted == [(path, off)]
+
+    asyncio.run(scenario())
