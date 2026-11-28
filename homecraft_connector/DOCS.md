@@ -534,6 +534,24 @@ verze integrace = nová verze doplňku.
   každé 1–90). Kamery uživatele, které
   Homecraft nemění, a ostatní klíče (`detectors`, `go2rtc`…) musí zůstat
   přesně jak jsou.
+- **Config go2rtc a Frigate jde do Homecraftu jen v tom, co Homecraft spravuje**
+  (allowlist), nikdy celý: komentáře, klíče uživatele, zdroje streamů ani hesla
+  z domu neodejdou. `GET /api/config` go2rtc vrátí nový YAML jen s `webrtc`;
+  `GET /api/streams` jen jména streamů (bez zdrojů a URL kamer);
+  `GET /api/config/raw` Frigate jen `mqtt` a `cameras`. Hodnotu, která má tvar
+  z knihovny (`webrtc`, `mqtt: {enabled: false}`, kamera s restreamem z go2rtc),
+  pošle, jak je; jinou (kameru uživatele, jeho MQTT broker) nahradí značkou
+  `__hfb_redacted__`, Homecraft tak vidí jen jméno. Config, který nejde přečíst,
+  se nepošle vůbec.
+  Zápis (`POST /api/config`, `POST /api/config/save`) vezme z těla Homecraftu
+  jen tyto klíče (jiný klíč, kotvu, alias nebo tag odmítne) a v aktuálním
+  souboru vymění jen jejich řádky; zbytek souboru (komentáře, klíče a hesla
+  uživatele) zůstane bajt po bajtu. Výsledek musí dát přesně aktuální data se
+  změnami Homecraftu, jinak se nezapíše; soubor, jehož řádky nejde bezpečně
+  rozdělit (např. `cameras` jako flow mapa), se odmítne. Značka ponechá hodnotu uživatele; značka jinde nebo tam, kde
+  hodnota uživatele není, se odmítne. Kameru, kterou Homecraft z těla vynechá,
+  doplněk smaže jen v tvaru z knihovny, kameru uživatele nikdy. Výsledek pak
+  projde kontrolami výše.
 
 **Co doplněk o sobě posílá** (v úvodní zprávě `hello`, aby šla žádost
 o spárování poznat): veřejný klíč, název Home Assistantu (`location_name`,

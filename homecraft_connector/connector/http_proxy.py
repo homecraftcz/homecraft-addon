@@ -95,6 +95,13 @@ LIVE_READS = {
     (policy.GO2RTC, "/api/config"): ("/api/config", True),
     (policy.FRIGATE, "/api/config/save"): ("/api/config/raw", True),
 }
+# Reads that reach Homecraft as only what it manages (#64): never a user's
+# key, comment, stream source or password.
+FILTERED_READS = {
+    (policy.GO2RTC, "/api/config"): content.go2rtc_read,
+    (policy.GO2RTC, "/api/streams"): content.go2rtc_streams_read,
+    (policy.FRIGATE, "/api/config/raw"): content.frigate_read,
+}
 
 
 def _unwrap(text: str) -> str:
@@ -104,6 +111,21 @@ def _unwrap(text: str) -> str:
     except ValueError:
         return text
     return data if isinstance(data, str) else text
+
+
+def _filtered(slug: str, subpath: str, result: dict) -> str:
+    """FILTERED_READS: the body_b64 for Homecraft. An error answer goes as it
+    is; a body that does not parse not at all."""
+    if result["status"] != 200:
+        return result["body_b64"]
+    text = base64.b64decode(result["body_b64"]).decode(errors="replace")
+    inner = _unwrap(text) if slug == policy.FRIGATE else text
+    out = FILTERED_READS[(slug, subpath)](inner)
+    if out is None:
+        raise policy.OpError("refused_content", f"{slug}{subpath}: neplatná odpověď")
+    if inner != text:  # Frigate's JSON string
+        out = json.dumps(out)
+    return base64.b64encode(out.encode()).decode()
 
 
 class HttpProxy:
@@ -136,7 +158,7 @@ class HttpProxy:
             if slug is None or not policy.ingress_allowed(slug, method, subpath):
                 raise refused
             if method == "POST":
-                await self._check_ingress(slug, subpath, path, req.get("headers"), body)
+                body = await self._check_ingress(slug, subpath, path, req.get("headers"), body)
         elif kind == "flow":
             handler = self._flows.get(ref)
             if handler is None:
@@ -154,6 +176,8 @@ class HttpProxy:
             if policy.CONFIG_RE.fullmatch(route):
                 await self._check_config(route, body)
         result = await self._forward(kind, method, path, req.get("headers"), body)
+        if kind == "ingress" and method == "GET" and (slug, subpath) in FILTERED_READS:
+            result["body_b64"] = await asyncio.to_thread(_filtered, slug, subpath, result)
         if kind == "core" and path.split("?", 1)[0] == policy.FLOW and result["status"] == 200:
             self._track_flow(result, json.loads(body or b"{}")["handler"])
         elif kind == "flow" and (method == "DELETE" or _flow_done(result)):
@@ -181,12 +205,14 @@ class HttpProxy:
 
     async def _check_ingress(
         self, slug: str, subpath: str, path: str, headers: object, body: bytes | None
-    ) -> None:
+    ) -> bytes | None:
         """Node-RED flows and the go2rtc and Frigate configs are written whole:
         the content check compares the body with what is live right now (a GET
-        of LIVE_READS first)."""
+        of LIVE_READS first). The body to forward: for go2rtc and Frigate,
+        Homecraft's keys spliced into the live text by content.*_write, which
+        also runs the content check (once, on the result)."""
         if (slug, subpath) not in LIVE_READS:
-            return
+            return body
         read, missing_ok = LIVE_READS[(slug, subpath)]
         route = path.split("?", 1)[0]
         live = await self._forward("ingress", "GET", route[: -len(subpath)] + read, headers, None)
@@ -199,14 +225,15 @@ class HttpProxy:
             except ValueError:
                 current = None  # nothing to compare with: every node is checked
             what = await asyncio.to_thread(content.check_nodered_flows, body, current)
-        elif slug == policy.FRIGATE:
-            current = _unwrap(text) if status == 200 else ""
-            what = await asyncio.to_thread(content.check_frigate_config, body, current)
         else:
-            current = text if status == 200 else ""
-            what = await asyncio.to_thread(content.check_go2rtc_config, body, current)
+            current = (_unwrap(text) if slug == policy.FRIGATE else text) if status == 200 else ""
+            merge = content.frigate_write if slug == policy.FRIGATE else content.go2rtc_write
+            merged, what = await asyncio.to_thread(merge, body, current)  # checks it too
+            if not what:
+                body = merged.encode()
         if what:
             raise content.refused(f"{slug}{subpath}", what)
+        return body
 
     def _track_flow(self, result: dict, handler: str) -> None:
         try:

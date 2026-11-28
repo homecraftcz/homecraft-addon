@@ -1,4 +1,5 @@
 aiohttp==3.14.5
 cryptography==50.0.2
 PyYAML==6.0.3
+ruamel.yaml==0.19.1
 segno==1.6.6

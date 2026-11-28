@@ -1,6 +1,9 @@
+import io
 import json
 
 import pytest
+import yaml
+from ruamel.yaml import YAML
 
 from connector import content
 
@@ -579,3 +582,428 @@ def test_frigate_with_no_config_yet():
 )
 def test_frigate_refused(new, refused):
     assert frigate(new) == refused
+
+
+# Every way a secret can sit in go2rtc.yaml (#64 review): none may reach Homecraft.
+LEAKY_GO2RTC = """\
+# old camera: rtsp://admin:commented@10.0.0.4/live
+x-user: &u aliased-secret
+streams:
+  tapo: tapo://hunter2@10.0.0.7  # just the password
+  door:
+    - rtsp://u:slash/pw@10.0.0.5/s
+    - ffmpeg:door#audio=opus
+  cloud: "https://x/cam?client_secret=cs1&refresh_token=rt1&access_token=at1"
+  keyed: http://10.0.0.6/snap?api_key=ak1&passwd=pw1
+  plain: rtsp://10.0.0.8/live
+api:
+  username: admin
+  password: *u
+homekit:
+  door:
+    pairings: [client_private_pk1]
+ngrok:
+  command: ngrok tcp 8554 --authtoken nt1
+webrtc:
+  listen: ":8555"
+  candidates: [stun:8555]
+"""
+LEAKS = (
+    "commented", "aliased-secret", "hunter2", "slash/pw", "cs1", "rt1", "at1", "ak1",
+    "pw1", "pk1", "nt1", "streams", "admin", "#",
+)  # fmt: skip
+LEAKY_FRIGATE = """\
+# Frigate: mqtt password, genai key
+mqtt:
+  host: core-mosquitto
+  password: mqpw1
+genai:
+  api_key: AIza1
+go2rtc:
+  streams:
+    garden: [rtsp://admin:pw2@10.0.0.9/live]
+cameras:
+  garden:  # the user's own
+    ffmpeg:
+      input_args: -rtsp_transport tcp
+      inputs:
+        - path: rtsp://admin:pw2@10.0.0.9/live
+          roles: [detect]
+"""
+
+
+def test_go2rtc_read_is_webrtc_only():
+    read = content.go2rtc_read(LEAKY_GO2RTC)
+    assert read == "webrtc:\n  listen: :8555\n  candidates:\n    - stun:8555\n"
+    assert not [s for s in LEAKS if s in read]
+    turn = "webrtc:\n  ice_servers: [{urls: [turn:x], username: u, credential: c}]\n"
+    assert content.go2rtc_read(turn) == f"webrtc: {content.MARKER}\n"  # not library-shaped
+    assert content.go2rtc_read("streams: {a: rtsp://u:p@h}\n") == ""
+    assert content.go2rtc_read("") == ""
+    assert content.go2rtc_read("a: [\n") is None
+    assert content.go2rtc_read("- x\n") is None
+
+
+def test_go2rtc_streams_read_is_names_only():
+    streams = {"door": {"producers": [{"url": "rtsp://u:p@h"}]}, "tapo": None}
+    assert json.loads(content.go2rtc_streams_read(json.dumps(streams))) == {"door": {}, "tapo": {}}
+    assert content.go2rtc_streams_read("[]") is None
+    assert content.go2rtc_streams_read("<html>") is None
+
+
+def test_frigate_read_is_mqtt_off_and_cameras_only():
+    read = content.frigate_read(LEAKY_FRIGATE + CAMERA)
+    assert not [s for s in ("mqpw1", "AIza1", "pw2", "genai", "go2rtc", "#") if s in read]
+    data = yaml.safe_load(read)
+    assert data["mqtt"] == content.MARKER  # not {enabled: false}: the user's broker
+    assert data["cameras"]["garden"] == content.MARKER  # the user's camera: its name only
+    assert data["cameras"]["door"] == yaml.safe_load(CAMERA)["door"]  # Homecraft's, as is
+    assert yaml.safe_load(content.frigate_read(FRIGATE))["mqtt"] == {"enabled": False}
+
+
+def write(fn, read: str, current: str) -> tuple[str | None, str | None]:
+    return fn(read.encode(), current)
+
+
+def homecraft(read: str, change=lambda d: None) -> bytes:
+    """What Homecraft writes back: its ruamel round trip of what it read."""
+    y = YAML()
+    y.preserve_quotes = True
+    y.width = 4096
+    y.indent(mapping=2, sequence=4, offset=2)
+    data = y.load(read) or {}
+    change(data)
+    out = io.StringIO()
+    y.dump(data, out)
+    return out.getvalue().encode()
+
+
+def block(text: str, start: str, end: str) -> str:
+    return text[text.index(start) : text.index(end)]
+
+
+def test_go2rtc_write_splices_webrtc_only():
+    read = content.go2rtc_read(LEAKY_GO2RTC)
+    out, why = write(content.go2rtc_write, read.replace("n: :8555", "n: :8556"), LEAKY_GO2RTC)
+    assert why is None
+    assert out == LEAKY_GO2RTC.replace(
+        'webrtc:\n  listen: ":8555"\n  candidates: [stun:8555]\n',
+        "webrtc:\n  listen: :8556\n  candidates:\n    - stun:8555\n",
+    )
+    # Homecraft's rollback: the read it had before a key was added
+    out, why = write(content.go2rtc_write, "", LEAKY_GO2RTC)
+    assert out == LEAKY_GO2RTC.split("webrtc:")[0]  # library-shaped: removed
+    turn = "streams: {}\nwebrtc:\n  ice_servers: [{urls: [turn:x], credential: c}]\n"
+    assert write(content.go2rtc_write, f"webrtc: {content.MARKER}\n", turn) == (turn, None)
+    assert write(content.go2rtc_write, "", turn) == (turn, None)  # the user's webrtc stays
+    assert write(content.go2rtc_write, "webrtc: {listen: ':1'}\n", "") == (
+        "webrtc:\n  listen: :1\n",
+        None,
+    )  # no file yet
+
+
+@pytest.mark.parametrize("fn", ["go2rtc", "frigate"])
+def test_an_echoed_read_writes_the_file_byte_for_byte(fn):
+    current = {"go2rtc": LEAKY_GO2RTC, "frigate": LEAKY_FRIGATE + CAMERA}[fn]
+    read = getattr(content, f"{fn}_read")(current)
+    assert getattr(content, f"{fn}_write")(homecraft(read), current) == (current, None)
+
+
+def test_frigate_write_splices_mqtt_and_cameras():
+    current = LEAKY_FRIGATE + CAMERA
+    read = content.frigate_read(current)
+    new = read.replace(f"mqtt: {content.MARKER}", "mqtt:\n  enabled: false")
+    new += CAMERA.replace("door", "porch")  # added
+    out, why = write(content.frigate_write, new, current)
+    assert why is None
+    mqtt = "mqtt:\n  host: core-mosquitto\n  password: mqpw1\n"
+    porch = content._block("porch", yaml.safe_load(CAMERA)["door"], 2)
+    assert out == current.replace(mqtt, "mqtt:\n  enabled: false\n") + "".join(porch).replace(
+        "8554/door", "8554/porch"
+    )
+    # door (Homecraft's) dropped: removed; garden (the user's) dropped: stays
+    dropped = yaml.safe_load(new)
+    del dropped["cameras"]["door"], dropped["cameras"]["garden"]
+    out, why = write(content.frigate_write, yaml.safe_dump(dropped, sort_keys=False), current)
+    assert why is None
+    assert out == current.replace(mqtt, "mqtt:\n  enabled: false\n").replace(CAMERA, "") + "".join(
+        porch
+    ).replace("8554/door", "8554/porch")
+
+
+@pytest.mark.parametrize(
+    ("new", "why"),
+    [
+        (f"webrtc: {{listen: {content.MARKER}}}\n", f"{content.MARKER} v webrtc"),
+        (f"webrtc: {content.MARKER}\n", f"{content.MARKER} bez původní hodnoty"),  # shaped
+        ("webrtc: &a {listen: x}\n", "kotva nebo alias"),
+        ("webrtc: !!map {listen: x}\n", "tag"),
+        ("streams: {x: echo:id}\n", "klíč streams"),
+        ("webrtc: {listen: x\n", "neplatný YAML (ParserError)"),
+        ("- webrtc\n", "konfigurace, která není mapa"),
+        ("webrtc: {filters: x}\n", "tvar klíče webrtc"),  # the content check runs
+        ("? [a]\n: x\n", "klíč ('a',)"),
+    ],
+)
+def test_go2rtc_write_refused(new, why):
+    assert write(content.go2rtc_write, new, LEAKY_GO2RTC) == (None, why)
+
+
+@pytest.mark.parametrize(
+    ("new", "why"),
+    [
+        (f"cameras:\n  new: {content.MARKER}\n", f"{content.MARKER} bez původní hodnoty"),
+        (f"cameras:\n  door: {content.MARKER}\n", f"{content.MARKER} bez původní hodnoty"),
+        (f"mqtt: {{host: {content.MARKER}}}\n", f"{content.MARKER} v mqtt"),
+        (f"cameras:\n  x:\n    ffmpeg: {content.MARKER}\n", f"{content.MARKER} v x"),
+        (
+            f"cameras:\n  {content.MARKER}:\n" + CAMERA.split("\n", 1)[1],
+            f"{content.MARKER} v {content.MARKER}",
+        ),  # a key
+        (f"genai: {content.MARKER}\n", "klíč genai"),
+        ("mqtt: &m {enabled: false}\ncameras:\n  x: *m\n", "kotva nebo alias"),
+        ("cameras: []\n", "klíč cameras"),
+        ("mqtt: {enabled: true}\n", "klíč mqtt"),  # the content check runs
+    ],
+)
+def test_frigate_write_refused(new, why):
+    assert write(content.frigate_write, new, LEAKY_FRIGATE + CAMERA) == (None, why)
+
+
+def test_frigate_write_with_no_mqtt_yet():
+    assert write(content.frigate_write, f"mqtt: {content.MARKER}\n", "cameras: {}\n") == (
+        None,
+        f"{content.MARKER} bez původní hodnoty",
+    )
+
+
+def test_a_complex_key_is_refused_not_an_exception():
+    out, why = content.frigate_write(b"cameras:\n  ? [a, b]\n  : x\n", LEAKY_FRIGATE + CAMERA)
+    assert out is None and why
+
+
+MERGE_KEY_FRIGATE = """\
+mqtt: {enabled: false}
+cameras:
+  door: &cam
+    ffmpeg:
+      inputs:
+        - path: rtsp://172.30.32.1:8554/door
+          roles: [detect]
+  porch:
+    <<: *cam
+    detect: {enabled: true, width: 640, height: 360, fps: 5}
+"""
+
+
+def test_reads_never_carry_anchors_and_a_merge_key_config_stays_writable():
+    read = content.frigate_read(MERGE_KEY_FRIGATE)
+    assert "&" not in read and "*" not in read and "<<" not in read
+    door = yaml.safe_load(read)["cameras"]["door"]
+    out, why = content.frigate_write(
+        homecraft(read, lambda d: d["cameras"].__setitem__("x", door)), MERGE_KEY_FRIGATE
+    )
+    assert why is None and out == MERGE_KEY_FRIGATE + "".join(content._block("x", door, 2))
+
+
+GO2RTC_COMMENTED = """\
+# hdr
+---
+api:  # the API
+  listen: ":1984"
+note: |
+  multi
+  # not a comment
+webrtc:  # ours
+  listen: ":8555"
+# the user's streams, keep this; __hfb_redacted__ is just a word here
+
+streams:
+  door:
+    - rtsp://u:p@10.0.0.5/s
+  x: |
+    echo
+# last words"""
+
+
+def test_go2rtc_write_keeps_comments_block_scalars_start_and_end():
+    new = homecraft(
+        content.go2rtc_read(GO2RTC_COMMENTED), lambda d: d["webrtc"].update(listen=":1")
+    )
+    out, why = content.go2rtc_write(new, GO2RTC_COMMENTED)
+    assert (out, why) == (
+        GO2RTC_COMMENTED.replace('webrtc:  # ours\n  listen: ":8555"', "webrtc:\n  listen: :1"),
+        None,
+    )
+    out, why = content.go2rtc_write(b"", GO2RTC_COMMENTED)  # rollback: webrtc removed
+    assert (out, why) == (
+        GO2RTC_COMMENTED.replace('webrtc:  # ours\n  listen: ":8555"\n', ""),
+        None,
+    )
+    only = "# go2rtc.yaml\nwebrtc:\n  listen: ':1'\n# keep me\n"  # nothing before or after
+    assert content.go2rtc_write(b"", only) == ("# go2rtc.yaml\n# keep me\n", None)
+    added = content.go2rtc_write(
+        b"webrtc: {listen: ':1'}\n",
+        GO2RTC_COMMENTED.replace(block(GO2RTC_COMMENTED, "webrtc:", "# the user"), ""),
+    )
+    assert added[0].endswith("# last words\nwebrtc:\n  listen: :1\n")
+
+
+def test_a_block_scalar_in_the_block_to_change_is_refused():
+    current = "webrtc:\n  listen: |\n    :8555\n"
+    assert content.go2rtc_write(b"webrtc: {listen: ':1'}\n", current)[1] == content._SHAPE
+
+
+FRIGATE_COMMENTED = """\
+mqtt:
+  enabled: false
+cameras:
+  door:
+    ffmpeg:
+      inputs:
+        - path: rtsp://172.30.32.1:8554/door
+          roles: [detect]  # ours
+  # the garden camera, by hand
+  garden:
+    detect:
+      enabled: no  # off for the winter
+    ffmpeg:
+      inputs:
+        - path: rtsp://admin:pw@10.0.0.9/live
+          roles: [detect]
+  # trailing words about cameras
+detectors: {cpu1: {type: cpu}}
+"""
+FRIGATE_DOOR = block(FRIGATE_COMMENTED, "  door:", "  # the")
+
+
+def test_frigate_write_keeps_comments_around_a_changed_or_removed_camera():
+    read = content.frigate_read(FRIGATE_COMMENTED)
+    assert yaml.safe_load(read)["cameras"]["garden"] == content.MARKER  # `no`: a string (1.2)
+
+    def roles(d):
+        d["cameras"]["door"]["ffmpeg"]["inputs"][0]["roles"] = ["record"]
+
+    out, why = content.frigate_write(homecraft(read, roles), FRIGATE_COMMENTED)
+    door = yaml.safe_load(read)["cameras"]["door"]
+    door["ffmpeg"]["inputs"][0]["roles"] = ["record"]
+    assert (out, why) == (
+        FRIGATE_COMMENTED.replace(FRIGATE_DOOR, "".join(content._block("door", door, 2))),
+        None,
+    )
+
+    out, why = content.frigate_write(
+        homecraft(read, lambda d: d["cameras"].pop("door")), FRIGATE_COMMENTED
+    )
+    assert (out, why) == (FRIGATE_COMMENTED.replace(FRIGATE_DOOR, ""), None)
+    # the user's camera (enabled: no) is never removed
+    out, why = content.frigate_write(
+        homecraft(read, lambda d: d["cameras"].pop("garden")), FRIGATE_COMMENTED
+    )
+    assert (out, why) == (FRIGATE_COMMENTED, None)
+    # a new camera right after the last one, before the comment after it
+    porch = content._block("porch", door, 2)
+    out, why = content.frigate_write(
+        homecraft(read, lambda d: d["cameras"].__setitem__("porch", door)), FRIGATE_COMMENTED
+    )
+    assert (out, why) == (
+        FRIGATE_COMMENTED.replace("  # trailing", "".join(porch) + "  # trailing"),
+        None,
+    )
+
+
+def test_removing_the_last_camera_leaves_valid_yaml_and_its_comment():
+    current = "mqtt: {enabled: false}\ncameras:  # mine\n  # ours\n" + CAMERA + "# end\n"
+    out, why = content.frigate_write(b"cameras: {}\n", current)
+    assert (out, why) == ("mqtt: {enabled: false}\ncameras: {} # mine\n  # ours\n# end\n", None)
+    assert YAML(typ="safe").load(out) == {"mqtt": {"enabled": False}, "cameras": {}}
+    # and back: `{}` goes, the camera follows the line
+    out, why = content.frigate_write(homecraft(content.frigate_read(current)), out)
+    assert (out, why) == (
+        "mqtt: {enabled: false}\ncameras: # mine\n"
+        + "".join(content._block("door", yaml.safe_load(CAMERA)["door"], 2))
+        + "  # ours\n# end\n",
+        None,
+    )
+
+
+def test_one_yaml_dialect():
+    yes = FRIGATE_COMMENTED.replace("[detect]  # ours", "[detect]\n    objects: {track: [yes]}")
+    data = YAML(typ="safe").load(content.frigate_read(yes))  # as Homecraft reads it
+    assert data["cameras"]["door"]["objects"] == {"track": ["yes"]}  # a string, as Frigate reads it
+    assert content.check_frigate_config(yes.encode(), yes) is None
+
+
+def test_a_config_of_comments_only_is_empty():
+    assert content.go2rtc_read("# nothing yet\n") == ""
+    assert content.frigate_read("---\n") == ""
+    out, why = content.go2rtc_write(b"webrtc: {listen: ':1'}\n", "# nothing yet")
+    assert (out, why) == ("# nothing yet\nwebrtc:\n  listen: :1\n", None)
+
+
+@pytest.mark.parametrize(
+    ("fn", "current"),
+    [
+        (content.frigate_write, "cameras: {door: {}}\n"),  # a flow map
+        (content.go2rtc_write, "a: 1\na: 2\nwebrtc: {}\n"),  # a duplicate key
+        (content.go2rtc_write, "<<: {a: 1}\nwebrtc: {}\n"),  # no key it can read
+    ],
+)
+def test_a_text_it_cannot_read_by_lines_is_refused(fn, current):
+    body = b"cameras: {}\n" if fn is content.frigate_write else b"webrtc: {listen: ':1'}\n"
+    assert fn(body, current)[0] is None
+
+
+def test_first_setup_mqtt_off_and_a_camera_before_it():
+    current = (
+        "cameras:\n  user:\n    ffmpeg: {inputs: [{path: rtsp://u:p@h/s, roles: [detect]}]}\n"
+        "mqtt:\n  host: core-mosquitto\n  password: s\n"
+    )
+    door = yaml.safe_load(CAMERA)["door"]
+    read = content.frigate_read(current)
+
+    def setup(d):
+        d["mqtt"] = {"enabled": False}
+        d["cameras"]["door"] = door
+
+    out, why = content.frigate_write(homecraft(read, setup), current)
+    assert (out, why) == (
+        current.split("mqtt:")[0]
+        + "".join(content._block("door", door, 2))
+        + "mqtt:\n  enabled: false\n",
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "current",
+    [
+        "# ports >1024\nwebrtc:\n  listen: ':8555'  # lan ->\n  # > not a scalar\n",
+        "%YAML 1.2\n---\nwebrtc:\n  listen: ':8555'\n...\n",
+        "streams:\n- x\n- y\nwebrtc:\n  listen: ':8555'\n",  # an indentless list
+    ],
+)
+def test_lines_that_only_look_odd_are_writable(current):
+    out, why = content.go2rtc_write(b"webrtc: {listen: ':1'}\n", current)
+    assert why is None and content._live(out) == {
+        **content._live(current),
+        "webrtc": {"listen": ":1"},
+    }
+    assert out == current.replace("':8555'  # lan ->", ":1").replace("':8555'", ":1")
+
+
+@pytest.mark.parametrize("null", ["~", "null", "{}  # none yet", "~  # none yet"])
+def test_cameras_null_is_empty(null):
+    current = f"mqtt: {{enabled: false}}\ncameras: {null}\n"
+    door = yaml.safe_load(CAMERA)["door"]
+    out, why = content.frigate_write(
+        homecraft(
+            content.frigate_read(current), lambda d: d.__setitem__("cameras", {"door": door})
+        ),
+        current,
+    )
+    comment = " # none yet" if "#" in null else ""
+    assert (out, why) == (
+        f"mqtt: {{enabled: false}}\ncameras:{comment}\n" + "".join(content._block("door", door, 2)),
+        None,
+    )
