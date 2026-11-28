@@ -3,14 +3,18 @@ where (policy.py). Nothing that runs commands or sends data out gets into HA:
 YAML packages, automation/script configs over REST, Node-RED flows and the
 go2rtc and Frigate configs through ingress. Conservative on purpose, never widened by the
 options. Pure functions, no I/O; each check returns the refused item or None.
-redact / restore keep the user's secrets in the go2rtc and Frigate configs
-out of Homecraft (#64)."""
+The go2rtc and Frigate configs reach Homecraft as an allowlist of what it
+manages, and its writes are merged into the live file (#64)."""
 
+import io
 import json
 import re
 from collections import Counter
 
 import yaml
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.error import YAMLError as RuamelError
 
 from .policy import OpError, canonical, short
 
@@ -465,92 +469,162 @@ def check_frigate_config(body: bytes | None, current: str) -> str | None:
     return None
 
 
-# go2rtc and Frigate config reads (#64): a secret never reaches Homecraft. It
-# gets MARKER instead (a plain scalar: Homecraft's ruamel round trip keeps it
-# as it is) and a write gets the real value back from the live config.
+# go2rtc and Frigate configs (#64): Homecraft reads only what it manages, as
+# a fresh document (no comments, no user keys, so no secrets). A value it
+# manages but that is the user's (a camera not in library/cameras' shape...)
+# is MARKER: Homecraft still sees the name, never the content. A write takes
+# only those keys from Homecraft's body and sets them in the live file.
 MARKER = "__hfb_redacted__"
-_USERINFO_RE = re.compile(r"[a-z][a-z0-9+.-]*://[^/@\s]+@", re.I)  # tapo://pass@ip too
-_SECRET_ARG_RE = re.compile(r"[?&](password|pass|pwd|token|key|secret|auth)=", re.I)
-_SECRET_KEY_RE = re.compile(
-    r"(password|pass|passwd|token|api_key|apikey|secret|client_secret|key)"
-    r"|.*_(password|token|key|secret)",
-    re.I,
-)
-_NODE_PREFIX_RE = re.compile(r"(?:[&!]\S*\s+)*")  # an anchor or a tag before the value
+_ABSENT = object()
+# ruamel's indentation that may give the live text back unchanged (the first wins)
+_INDENTS = [(m, s, o) for m in (2, 4) for s, o in ((4, 2), (2, 0), (4, 0), (6, 4))]
 
 
-def _secrets(text: str) -> dict[tuple, yaml.ScalarNode]:
-    """Every secret scalar of `text` by its path (keys, list indexes): a value
-    with a URL's userinfo or a secret query argument, anything under a secret
-    key, and MARKER. yaml.YAMLError when it does not parse."""
-    out: dict[tuple, yaml.ScalarNode] = {}
-    seen: set[int] = set()
-
-    def walk(node: yaml.Node, path: tuple, secret: bool) -> None:
-        if id(node) in seen:  # an alias: its anchor's text is the one to change
-            return
-        seen.add(id(node))
-        if isinstance(node, yaml.MappingNode):
-            for k, v in node.value:
-                key = k.value if isinstance(k, yaml.ScalarNode) else "?"
-                walk(v, (*path, key), secret or bool(_SECRET_KEY_RE.fullmatch(str(key))))
-        elif isinstance(node, yaml.SequenceNode):
-            for i, v in enumerate(node.value):
-                walk(v, (*path, i), secret)
-        elif node.tag != "tag:yaml.org,2002:null" and (
-            secret
-            or node.value == MARKER
-            or _USERINFO_RE.search(node.value)
-            or _SECRET_ARG_RE.search(node.value)
-        ):
-            out[path] = node
-
-    if (root := yaml.compose(text)) is not None:
-        walk(root, (), False)
-    return out
-
-
-def _span(text: str, node: yaml.ScalarNode) -> tuple[int, int]:
-    """Where the scalar's value is in `text`: no anchor or tag before it, no
-    line breaks after it (a block scalar's)."""
-    start, end = node.start_mark.index, node.end_mark.index
-    start += _NODE_PREFIX_RE.match(text, start, end).end() - start
-    return start, start + len(text[start:end].rstrip("\n"))
-
-
-def _splice(text: str, values: list[tuple[tuple[int, int], str]]) -> str:
-    for (start, end), value in sorted(values, reverse=True):
-        text = text[:start] + value + text[end:]
-    return text
-
-
-def redact(text: str) -> str | None:
-    """`text` with MARKER for each secret value, everything else as it is
-    (comments, quotes, order). None when it does not parse."""
+def _mapping(text: str) -> dict | None:
     try:
-        secrets = _secrets(text)
+        data = yaml.safe_load(text) or {}
     except yaml.YAMLError:
         return None
-    return _splice(text, [(_span(text, n), MARKER) for n in secrets.values()])
+    return data if isinstance(data, dict) else None
 
 
-def restore(new: str, current: str) -> str | None:
-    """`new` (a write) with each MARKER back to the secret at the same path
-    in `current` (the live config), as it is written there. None (refuse)
-    when a MARKER has no secret there, or one is left anywhere else."""
-    try:
-        live = _secrets(current)
-        marked = {p: n for p, n in _secrets(new).items() if n.value == MARKER}
-    except yaml.YAMLError:
+def _fresh(data: dict) -> str:
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True) if data else ""
+
+
+def _camera_ok(name: object, cam: object) -> bool:
+    return _frigate_camera_refused(name, cam) is None
+
+
+def go2rtc_read(text: str) -> str | None:
+    """GET /api/config for Homecraft: `webrtc` only, None when the config
+    does not parse."""
+    data = _mapping(text)
+    if data is None:
         return None
-    values = []
-    for path, node in marked.items():
-        if path not in live:
+    webrtc = data.get("webrtc", _ABSENT)
+    return _fresh({} if webrtc is _ABSENT else {"webrtc": webrtc if _webrtc_ok(webrtc) else MARKER})
+
+
+def go2rtc_streams_read(text: str) -> str | None:
+    """GET /api/streams for Homecraft: the names only (the sources hold
+    camera URLs with passwords)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return json.dumps({name: {} for name in data}) if isinstance(data, dict) else None
+
+
+def frigate_read(text: str) -> str | None:
+    """GET /api/config/raw for Homecraft: `mqtt` and `cameras` only."""
+    data = _mapping(text)
+    if data is None:
+        return None
+    out: dict = {}
+    if "mqtt" in data:
+        out["mqtt"] = data["mqtt"] if canonical(data["mqtt"]) == FRIGATE_MQTT_OFF else MARKER
+    if isinstance(cams := data.get("cameras"), dict):
+        out["cameras"] = {n: c if _camera_ok(n, c) else MARKER for n, c in cams.items()}
+    return _fresh(out)
+
+
+def _written(body: bytes | None, keys: frozenset[str]) -> tuple[dict | None, str | None]:
+    """Homecraft's body: a mapping of `keys` only, no anchor, alias or tag."""
+    try:
+        text = (body or b"").decode()
+        events = list(yaml.parse(text))
+    except (UnicodeDecodeError, yaml.YAMLError):
+        return None, "neplatný YAML"
+    if any(isinstance(e, yaml.AliasEvent) or getattr(e, "anchor", None) for e in events):
+        return None, "kotva nebo alias"
+    if any(getattr(e, "tag", None) for e in events):
+        return None, "tag"
+    data = _mapping(text)
+    if data is None:
+        return None, "konfigurace, která není mapa"
+    if extra := [k for k in data if k not in keys]:
+        return None, f"klíč {short(extra[0])}"
+    return data, None
+
+
+def _put(live: dict, key: object, value: object, shaped) -> str | None:
+    """live[key] from Homecraft's `value`: MARKER keeps the user's value,
+    _ABSENT removes it only when it is `shaped` (Homecraft's, never the user's)."""
+    if value is _ABSENT:
+        if key in live and shaped(key, live[key]):
+            del live[key]
+    elif value == MARKER:
+        if key not in live or shaped(key, live[key]):
+            return f"{MARKER} bez původní hodnoty"
+    elif MARKER in json.dumps(value, default=str):
+        return f"{MARKER} uvnitř {short(key)}"
+    elif key not in live or canonical(value) != canonical(live[key]):
+        live[key] = value
+    return None
+
+
+def _merge(current: str, change) -> tuple[str | None, str | None]:
+    """The live text, round trip (comments, quotes, order and the user's
+    indentation stay), with change(live) -> why applied."""
+    yaml_rt = YAML()
+    yaml_rt.preserve_quotes = True
+    yaml_rt.width = 4096
+    try:
+        live = yaml_rt.load(current) if current.strip() else CommentedMap()
+    except RuamelError:
+        return None, "neplatný YAML"
+    if not isinstance(live, dict):
+        return None, "konfigurace, která není mapa"
+    for m, s, o in _INDENTS:
+        yaml_rt.indent(mapping=m, sequence=s, offset=o)
+        out = io.StringIO()
+        yaml_rt.dump(live, out)
+        if out.getvalue() == current:
+            break
+    else:
+        yaml_rt.indent(mapping=2, sequence=4, offset=2)
+    if why := change(live):
+        return None, why
+    out = io.StringIO()
+    yaml_rt.dump(live, out)
+    return out.getvalue(), None
+
+
+def go2rtc_write(body: bytes | None, current: str) -> tuple[str | None, str | None]:
+    """POST /api/config: the live go2rtc.yaml with Homecraft's `webrtc`;
+    check_go2rtc_config checks the result."""
+    new, why = _written(body, GO2RTC_KEYS)
+    if why:
+        return None, why
+    return _merge(
+        current,
+        lambda live: _put(live, "webrtc", new.get("webrtc", _ABSENT), lambda k, v: _webrtc_ok(v)),
+    )
+
+
+def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | None]:
+    """POST /api/config/save: the live config with Homecraft's `mqtt` and
+    cameras (a user's camera is never removed); check_frigate_config checks
+    the result."""
+    new, why = _written(body, frozenset({"mqtt", "cameras"}))
+    if why:
+        return None, why
+
+    def change(live: dict) -> str | None:
+        if why := _put(live, "mqtt", new.get("mqtt", _ABSENT), lambda k, v: False):
+            return why
+        if "cameras" not in new:
             return None
-        start, end = _span(current, live[path])
-        written = current[start:end]
-        if "\n" in written:  # a multi-line scalar: one line, indentation may differ
-            written = json.dumps(live[path].value, ensure_ascii=False)
-        values.append((_span(new, node), written))
-    out = _splice(new, values)
-    return None if MARKER in out else out
+        cams = new["cameras"]
+        if "cameras" not in live and isinstance(cams, dict) and cams:
+            live["cameras"] = CommentedMap()
+        if not isinstance(cams, dict) or not isinstance(live.get("cameras", {}), dict):
+            return "klíč cameras"
+        have = live.get("cameras", {})
+        for name in [*have, *(n for n in cams if n not in have)]:
+            if why := _put(have, name, cams.get(name, _ABSENT), _camera_ok):
+                return why
+        return None
+
+    return _merge(current, change)

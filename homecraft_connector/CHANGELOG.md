@@ -15,10 +15,11 @@
 - improved: Config flow integrací jde z Homecraftu jen založit, ne
   přenastavit existující záznam (`entry_id`, `source`). Info doplňků
   posílá Connector Homecraftu bez voleb doplňku (`options`), kromě Tailscale.
-- improved: Config go2rtc a Frigate jde do Homecraftu bez tajných údajů
-  (hesla v URL kamer, `mqtt.password`, `genai.api_key`, `?password=`…):
-  Connector je nahradí značkou `__hfb_redacted__` a při zápisu je vrátí
-  z aktuálního configu; značku bez původní hodnoty odmítne (#64).
+- improved: Config go2rtc a Frigate jde do Homecraftu jen v tom, co Homecraft
+  spravuje (go2rtc `webrtc`, Frigate `mqtt` a kamery; kamera uživatele jen
+  jménem) a seznam streamů go2rtc jen se jmény: hesla kamer, MQTT, API klíče
+  ani komentáře z domu neodejdou. Zápis Connector složí z aktuálního souboru
+  a klíčů Homecraftu; kameru uživatele nikdy nesmaže (#64).
 
 ## 0.27.0
 

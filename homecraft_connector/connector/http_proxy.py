@@ -95,8 +95,13 @@ LIVE_READS = {
     (policy.GO2RTC, "/api/config"): ("/api/config", True),
     (policy.FRIGATE, "/api/config/save"): ("/api/config/raw", True),
 }
-# Config reads that reach Homecraft with the user's secrets redacted (#64).
-REDACTED_READS = frozenset({(policy.GO2RTC, "/api/config"), (policy.FRIGATE, "/api/config/raw")})
+# Reads that reach Homecraft as only what it manages (#64): never a user's
+# key, comment, stream source or password.
+FILTERED_READS = {
+    (policy.GO2RTC, "/api/config"): content.go2rtc_read,
+    (policy.GO2RTC, "/api/streams"): content.go2rtc_streams_read,
+    (policy.FRIGATE, "/api/config/raw"): content.frigate_read,
+}
 
 
 def _unwrap(text: str) -> str:
@@ -108,36 +113,19 @@ def _unwrap(text: str) -> str:
     return data if isinstance(data, str) else text
 
 
-def _redacted(slug: str, subpath: str, result: dict) -> str:
-    """A go2rtc or Frigate config read's body_b64 without the user's secrets.
-    An error answer goes as it is; a config that does not parse not at all."""
-    raw = base64.b64decode(result["body_b64"])
-    if result["status"] != 200 or not raw:
+def _filtered(slug: str, subpath: str, result: dict) -> str:
+    """FILTERED_READS: the body_b64 for Homecraft. An error answer goes as it
+    is; a body that does not parse not at all."""
+    if result["status"] != 200:
         return result["body_b64"]
-    text = raw.decode(errors="replace")
-    config = _unwrap(text) if slug == policy.FRIGATE else text
-    redacted = content.redact(config)
-    if redacted is None:
-        raise policy.OpError(
-            "refused_content", f"{slug}{subpath}: neplatný YAML, tajné údaje nelze skrýt"
-        )
-    if config != text:  # Frigate's JSON string
-        redacted = json.dumps(redacted)
-    return base64.b64encode(redacted.encode()).decode()
-
-
-def _restored(where: str, body: bytes | None, current: str) -> bytes | None:
-    """`body` with the secrets MARKER stands for back from `current`."""
-    try:
-        new = (body or b"").decode()
-    except UnicodeDecodeError:
-        return body  # the content check refuses it
-    if content.MARKER not in new:
-        return body
-    restored = content.restore(new, current)
-    if restored is None:
-        raise content.refused(where, f"{content.MARKER} bez původní hodnoty")
-    return restored.encode()
+    text = base64.b64decode(result["body_b64"]).decode(errors="replace")
+    inner = _unwrap(text) if slug == policy.FRIGATE else text
+    out = FILTERED_READS[(slug, subpath)](inner)
+    if out is None:
+        raise policy.OpError("refused_content", f"{slug}{subpath}: neplatná odpověď")
+    if inner != text:  # Frigate's JSON string
+        out = json.dumps(out)
+    return base64.b64encode(out.encode()).decode()
 
 
 class HttpProxy:
@@ -188,8 +176,8 @@ class HttpProxy:
             if policy.CONFIG_RE.fullmatch(route):
                 await self._check_config(route, body)
         result = await self._forward(kind, method, path, req.get("headers"), body)
-        if kind == "ingress" and method == "GET" and (slug, subpath) in REDACTED_READS:
-            result["body_b64"] = await asyncio.to_thread(_redacted, slug, subpath, result)
+        if kind == "ingress" and method == "GET" and (slug, subpath) in FILTERED_READS:
+            result["body_b64"] = await asyncio.to_thread(_filtered, slug, subpath, result)
         if kind == "core" and path.split("?", 1)[0] == policy.FLOW and result["status"] == 200:
             self._track_flow(result, json.loads(body or b"{}")["handler"])
         elif kind == "flow" and (method == "DELETE" or _flow_done(result)):
@@ -220,8 +208,8 @@ class HttpProxy:
     ) -> bytes | None:
         """Node-RED flows and the go2rtc and Frigate configs are written whole:
         the content check compares the body with what is live right now (a GET
-        of LIVE_READS first). The body to forward: a go2rtc or Frigate config
-        gets the user's secrets back first (content.restore)."""
+        of LIVE_READS first). The body to forward: Homecraft's keys of a go2rtc
+        or Frigate config merged into the live text (content.*_write)."""
         if (slug, subpath) not in LIVE_READS:
             return body
         read, missing_ok = LIVE_READS[(slug, subpath)]
@@ -238,13 +226,14 @@ class HttpProxy:
             what = await asyncio.to_thread(content.check_nodered_flows, body, current)
         else:
             current = (_unwrap(text) if slug == policy.FRIGATE else text) if status == 200 else ""
-            body = await asyncio.to_thread(_restored, f"{slug}{subpath}", body, current)
-            check = (
-                content.check_frigate_config
-                if slug == policy.FRIGATE
-                else content.check_go2rtc_config
-            )
-            what = await asyncio.to_thread(check, body, current)
+            if slug == policy.FRIGATE:
+                merge, check = content.frigate_write, content.check_frigate_config
+            else:
+                merge, check = content.go2rtc_write, content.check_go2rtc_config
+            merged, what = await asyncio.to_thread(merge, body, current)
+            if not what:
+                body = merged.encode()
+                what = await asyncio.to_thread(check, body, current)
         if what:
             raise content.refused(f"{slug}{subpath}", what)
         return body

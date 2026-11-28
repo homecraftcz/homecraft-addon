@@ -534,17 +534,22 @@ verze integrace = nová verze doplňku.
   každé 1–90). Kamery uživatele, které
   Homecraft nemění, a ostatní klíče (`detectors`, `go2rtc`…) musí zůstat
   přesně jak jsou.
-- **Tajné údaje v configu go2rtc a Frigate** Homecraft nedostane. Při čtení
-  (`GET /api/config` go2rtc, `GET /api/config/raw` Frigate) doplněk nahradí
-  značkou `__hfb_redacted__` každou hodnotu s heslem v URL (`rtsp://jméno:heslo@`,
-  `tapo://heslo@`…), s tajným argumentem (`?password=`, `&token=`, `key`,
-  `secret`, `auth`…) a každou hodnotu pod klíčem jako `password`, `token`,
-  `api_key`, `secret` nebo `…_password`, `…_key` (např. `mqtt.password`,
-  `genai.api_key`). Zbytek souboru (komentáře, pořadí, uvozovky) zůstane, jak
-  je. Při zápisu doplněk každou značku vrátí na hodnotu ze stejného místa
-  v aktuálním configu, ještě před kontrolou obsahu. Značku na místě, kde
-  v aktuálním configu tajný údaj není, odmítne (`refused_content`), takže se
-  značka do souboru nikdy nezapíše.
+- **Config go2rtc a Frigate jde do Homecraftu jen v tom, co Homecraft spravuje**
+  (allowlist), nikdy celý: komentáře, klíče uživatele, zdroje streamů ani hesla
+  z domu neodejdou. `GET /api/config` go2rtc vrátí nový YAML jen s `webrtc`;
+  `GET /api/streams` jen jména streamů (bez zdrojů a URL kamer);
+  `GET /api/config/raw` Frigate jen `mqtt` a `cameras`. Hodnotu, která má tvar
+  z knihovny (`webrtc`, `mqtt: {enabled: false}`, kamera s restreamem z go2rtc),
+  pošle, jak je; jinou (kameru uživatele, jeho MQTT broker) nahradí značkou
+  `__hfb_redacted__`, Homecraft tak vidí jen jméno. Config, který nejde přečíst,
+  se nepošle vůbec.
+  Zápis (`POST /api/config`, `POST /api/config/save`) vezme z těla Homecraftu
+  jen tyto klíče (jiný klíč, kotvu, alias nebo tag odmítne) a nastaví je
+  v aktuálním souboru; zbytek souboru (komentáře, klíče a hesla uživatele)
+  zůstane, jak je. Značka ponechá hodnotu uživatele; značka jinde nebo tam, kde
+  hodnota uživatele není, se odmítne. Kameru, kterou Homecraft z těla vynechá,
+  doplněk smaže jen v tvaru z knihovny, kameru uživatele nikdy. Výsledek pak
+  projde kontrolami výše.
 
 **Co doplněk o sobě posílá** (v úvodní zprávě `hello`, aby šla žádost
 o spárování poznat): veřejný klíč, název Home Assistantu (`location_name`,
