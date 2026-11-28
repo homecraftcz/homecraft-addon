@@ -579,3 +579,96 @@ def test_frigate_with_no_config_yet():
 )
 def test_frigate_refused(new, refused):
     assert frigate(new) == refused
+
+
+SECRETS_GO2RTC = """\
+# the user's cameras
+streams:
+  tapo: tapo://hunter2@10.0.0.7  # no user, just the password
+  door:
+    - rtsp://u:p@10.0.0.5/s
+    - ffmpeg:door#audio=opus
+  cgi: "http://10.0.0.6/snap.cgi?user=a&password=x1"
+  plain: rtsp://10.0.0.8/live
+api:
+  username: admin
+  password: 1234
+webrtc:
+  listen: ":8555"
+"""
+SECRETS_FRIGATE = """\
+mqtt:
+  host: core-mosquitto
+  user: frigate
+  password: 'mq secret'
+genai:
+  provider: gemini
+  api_key: AIzaSECRET
+go2rtc:
+  streams:
+    garden: [rtsp://admin:pw@10.0.0.9/live]
+cameras:
+  garden:
+    ffmpeg:
+      inputs:
+        - path: rtsp://admin:pw@10.0.0.9/live
+          roles: [detect]
+"""
+SECRETS = ("hunter2", "u:p@", "x1", "1234", "mq secret", "AIzaSECRET", "admin:pw")
+
+
+@pytest.mark.parametrize("text", [SECRETS_GO2RTC, SECRETS_FRIGATE])
+def test_redact_hides_every_secret_and_nothing_else(text):
+    out = content.redact(text)
+    assert not [s for s in SECRETS if s in out]
+    # the rest of the file as it was: comments, other values, order
+    kept = [line for line in text.splitlines() if not any(s in line for s in SECRETS)]
+    assert [line for line in out.splitlines() if content.MARKER not in line] == kept
+    assert content.restore(out, text) == text  # a write of what was read: all back
+
+
+def test_redact_leaves_a_config_without_secrets_alone():
+    assert content.redact(GO2RTC.replace("door: rtsp://u:p@", "door: rtsp://")) == GO2RTC.replace(
+        "door: rtsp://u:p@", "door: rtsp://"
+    )
+    assert content.redact(FRIGATE + CAMERA).count(content.MARKER) == 2  # the user's URLs only
+    assert content.redact("") == ""
+    assert content.redact("a: [\n") is None
+
+
+def test_redact_keeps_anchors_and_block_scalars():
+    text = "a: &x rtsp://u:p@h  # c\nb: *x\ntoken: |\n  line 1\n  line 2\n\nc: 1\n"
+    out = content.redact(text)
+    assert out == f"a: &x {content.MARKER}  # c\nb: *x\ntoken: {content.MARKER}\n\nc: 1\n"
+    assert content.restore(out, text) == text.replace(
+        "|\n  line 1\n  line 2", '"line 1\\nline 2\\n"'
+    )
+
+
+def test_restore_writes_the_live_secret_with_managed_keys_changed():
+    read = content.redact(SECRETS_GO2RTC)
+    new = read.replace('":8555"', '":8556"')  # Homecraft changed only webrtc
+    assert content.restore(new, SECRETS_GO2RTC) == SECRETS_GO2RTC.replace('":8555"', '":8556"')
+    off = content.redact(SECRETS_FRIGATE).replace(
+        "  host: core-mosquitto\n  user: frigate\n  password: __hfb_redacted__\n",
+        "  enabled: false\n",
+    )
+    restored = content.restore(off, SECRETS_FRIGATE)
+    assert content.MARKER not in restored and "AIzaSECRET" in restored
+    assert "mq secret" not in restored  # mqtt replaced whole: nothing to put back
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        f"streams:\n  new: {content.MARKER}\n",  # a path with no secret now
+        f"api:\n  username: {content.MARKER}\n",  # a path whose value is no secret
+        f"streams:\n  door: [{content.MARKER}, x, {content.MARKER}]\n",  # index 2: none
+        f"{content.MARKER}: x\n",  # anywhere else
+        f"# {content.MARKER}\n",
+        f"a: [{content.MARKER}\n",  # not YAML
+    ],
+)
+def test_restore_refuses_a_marker_it_cannot_put_back(new):
+    assert content.restore(new, SECRETS_GO2RTC) is None
+    assert content.restore(f"x: {content.MARKER}\n", "") is None  # no config yet

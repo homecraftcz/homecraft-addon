@@ -95,6 +95,8 @@ LIVE_READS = {
     (policy.GO2RTC, "/api/config"): ("/api/config", True),
     (policy.FRIGATE, "/api/config/save"): ("/api/config/raw", True),
 }
+# Config reads that reach Homecraft with the user's secrets redacted (#64).
+REDACTED_READS = frozenset({(policy.GO2RTC, "/api/config"), (policy.FRIGATE, "/api/config/raw")})
 
 
 def _unwrap(text: str) -> str:
@@ -104,6 +106,38 @@ def _unwrap(text: str) -> str:
     except ValueError:
         return text
     return data if isinstance(data, str) else text
+
+
+def _redacted(slug: str, subpath: str, result: dict) -> str:
+    """A go2rtc or Frigate config read's body_b64 without the user's secrets.
+    An error answer goes as it is; a config that does not parse not at all."""
+    raw = base64.b64decode(result["body_b64"])
+    if result["status"] != 200 or not raw:
+        return result["body_b64"]
+    text = raw.decode(errors="replace")
+    config = _unwrap(text) if slug == policy.FRIGATE else text
+    redacted = content.redact(config)
+    if redacted is None:
+        raise policy.OpError(
+            "refused_content", f"{slug}{subpath}: neplatný YAML, tajné údaje nelze skrýt"
+        )
+    if config != text:  # Frigate's JSON string
+        redacted = json.dumps(redacted)
+    return base64.b64encode(redacted.encode()).decode()
+
+
+def _restored(where: str, body: bytes | None, current: str) -> bytes | None:
+    """`body` with the secrets MARKER stands for back from `current`."""
+    try:
+        new = (body or b"").decode()
+    except UnicodeDecodeError:
+        return body  # the content check refuses it
+    if content.MARKER not in new:
+        return body
+    restored = content.restore(new, current)
+    if restored is None:
+        raise content.refused(where, f"{content.MARKER} bez původní hodnoty")
+    return restored.encode()
 
 
 class HttpProxy:
@@ -136,7 +170,7 @@ class HttpProxy:
             if slug is None or not policy.ingress_allowed(slug, method, subpath):
                 raise refused
             if method == "POST":
-                await self._check_ingress(slug, subpath, path, req.get("headers"), body)
+                body = await self._check_ingress(slug, subpath, path, req.get("headers"), body)
         elif kind == "flow":
             handler = self._flows.get(ref)
             if handler is None:
@@ -154,6 +188,8 @@ class HttpProxy:
             if policy.CONFIG_RE.fullmatch(route):
                 await self._check_config(route, body)
         result = await self._forward(kind, method, path, req.get("headers"), body)
+        if kind == "ingress" and method == "GET" and (slug, subpath) in REDACTED_READS:
+            result["body_b64"] = await asyncio.to_thread(_redacted, slug, subpath, result)
         if kind == "core" and path.split("?", 1)[0] == policy.FLOW and result["status"] == 200:
             self._track_flow(result, json.loads(body or b"{}")["handler"])
         elif kind == "flow" and (method == "DELETE" or _flow_done(result)):
@@ -181,12 +217,13 @@ class HttpProxy:
 
     async def _check_ingress(
         self, slug: str, subpath: str, path: str, headers: object, body: bytes | None
-    ) -> None:
+    ) -> bytes | None:
         """Node-RED flows and the go2rtc and Frigate configs are written whole:
         the content check compares the body with what is live right now (a GET
-        of LIVE_READS first)."""
+        of LIVE_READS first). The body to forward: a go2rtc or Frigate config
+        gets the user's secrets back first (content.restore)."""
         if (slug, subpath) not in LIVE_READS:
-            return
+            return body
         read, missing_ok = LIVE_READS[(slug, subpath)]
         route = path.split("?", 1)[0]
         live = await self._forward("ingress", "GET", route[: -len(subpath)] + read, headers, None)
@@ -199,14 +236,18 @@ class HttpProxy:
             except ValueError:
                 current = None  # nothing to compare with: every node is checked
             what = await asyncio.to_thread(content.check_nodered_flows, body, current)
-        elif slug == policy.FRIGATE:
-            current = _unwrap(text) if status == 200 else ""
-            what = await asyncio.to_thread(content.check_frigate_config, body, current)
         else:
-            current = text if status == 200 else ""
-            what = await asyncio.to_thread(content.check_go2rtc_config, body, current)
+            current = (_unwrap(text) if slug == policy.FRIGATE else text) if status == 200 else ""
+            body = await asyncio.to_thread(_restored, f"{slug}{subpath}", body, current)
+            check = (
+                content.check_frigate_config
+                if slug == policy.FRIGATE
+                else content.check_go2rtc_config
+            )
+            what = await asyncio.to_thread(check, body, current)
         if what:
             raise content.refused(f"{slug}{subpath}", what)
+        return body
 
     def _track_flow(self, result: dict, handler: str) -> None:
         try:

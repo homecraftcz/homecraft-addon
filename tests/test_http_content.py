@@ -23,7 +23,7 @@ FRIGATE_YAML = "mqtt:\n  enabled: true\ncameras:\n  x:\n    ffmpeg:\n      input
 
 
 @contextlib.asynccontextmanager
-async def fake_ha(monkeypatch, go2rtc_status=200):
+async def fake_ha(monkeypatch, go2rtc_status=200, go2rtc=GO2RTC_YAML, frigate=FRIGATE_YAML):
     posted: list[tuple[str, bytes]] = []
 
     async def addon_info(request):
@@ -37,14 +37,14 @@ async def fake_ha(monkeypatch, go2rtc_status=200):
         posted.append((request.path, await request.read()))
         return web.json_response({"rev": "r2"})
 
-    async def go2rtc(request):
+    async def go2rtc_config(request):
         if request.method == "GET":
-            return web.Response(text=GO2RTC_YAML, status=go2rtc_status)
+            return web.Response(text=go2rtc, status=go2rtc_status)
         posted.append((request.path, await request.read()))
         return web.Response()
 
     async def frigate_raw(request):  # Frigate wraps the text in a JSON string
-        return web.json_response(FRIGATE_YAML, content_type="text/plain")
+        return web.json_response(frigate, content_type="text/plain")
 
     async def frigate_save(request):
         posted.append((request.path_qs, await request.read()))
@@ -61,7 +61,7 @@ async def fake_ha(monkeypatch, go2rtc_status=200):
     app = web.Application()
     app.router.add_get("/addons/{slug}/info", addon_info)
     app.router.add_route("*", "/api/hassio_ingress/tokNR/flows", nodered)
-    app.router.add_route("*", "/api/hassio_ingress/tokG/api/config", go2rtc)
+    app.router.add_route("*", "/api/hassio_ingress/tokG/api/config", go2rtc_config)
     app.router.add_get("/api/hassio_ingress/tokF/api/config/raw", frigate_raw)
     app.router.add_post("/api/hassio_ingress/tokF/api/config/save", frigate_save)
     app.router.add_route("*", "/api/config/automation/config/{id}", automation)
@@ -232,5 +232,56 @@ def test_frigate_config_checked_against_the_raw_config(monkeypatch):
             message = await refused(proxy, post(path, off + b"detectors: {x: {type: cpu}}\n"))
             assert message.startswith("ccab4aaf_frigate/api/config/save: klíč detectors")
             assert posted == [(path, off)]
+
+    asyncio.run(scenario())
+
+
+GO2RTC_SECRETS = (
+    "streams:\n  tapo: tapo://hunter2@10.0.0.7\n  door: [rtsp://u:p@10.0.0.5/s]\n"
+    "webrtc:\n  listen: ':8555'\n"
+)
+FRIGATE_SECRETS = (
+    "mqtt:\n  enabled: true\n  password: mqpw\ngenai:\n  api_key: AIzaX\n"
+    "go2rtc:\n  streams:\n    g: rtsp://a:b@10.0.0.9/live?password=q\n"
+    + FRIGATE_YAML[FRIGATE_YAML.index("cameras:") :]
+)
+
+
+def body(result: dict) -> str:
+    return base64.b64decode(result["body_b64"]).decode()
+
+
+def test_go2rtc_secrets_stay_in_the_connector(monkeypatch):
+    async def scenario():
+        async with fake_ha(monkeypatch, go2rtc=GO2RTC_SECRETS) as (proxy, posted):
+            path = "/api/hassio_ingress/tokG/api/config"
+            read = body(await proxy.handle({"method": "GET", "path": path}))
+            assert "hunter2" not in read and "u:p@" not in read and "':8555'" in read
+            # the check compares real values: only webrtc changed, the streams came back
+            new = read.replace("':8555'", "':8556'")
+            assert (await proxy.handle(post(path, new.encode())))["status"] == 200
+            assert posted == [(path, GO2RTC_SECRETS.replace("':8555'", "':8556'").encode())]
+            new_path = read.replace("  door:", "  new: __hfb_redacted__\n  door:")
+            message = await refused(proxy, post(path, new_path.encode()))
+            assert message.startswith(f"{http_proxy.policy.GO2RTC}/api/config: __hfb_redacted__")
+            assert len(posted) == 1
+
+    asyncio.run(scenario())
+
+
+def test_frigate_secrets_stay_in_the_connector(monkeypatch):
+    async def scenario():
+        async with fake_ha(monkeypatch, frigate=FRIGATE_SECRETS) as (proxy, posted):
+            raw = "/api/hassio_ingress/tokF/api/config/raw"
+            read = json.loads(body(await proxy.handle({"method": "GET", "path": raw})))
+            assert not [s for s in ("mqpw", "AIzaX", "a:b@", "=q") if s in read]
+            path = "/api/hassio_ingress/tokF/api/config/save?save_option=saveonly"
+            off = read.replace(
+                "  enabled: true\n  password: __hfb_redacted__\n", "  enabled: false\n"
+            )
+            assert (await proxy.handle(post(path, off.encode())))["status"] == 200
+            assert posted == [
+                (path, FRIGATE_SECRETS.replace("true\n  password: mqpw", "false").encode())
+            ]
 
     asyncio.run(scenario())

@@ -534,6 +534,17 @@ verze integrace = nová verze doplňku.
   každé 1–90). Kamery uživatele, které
   Homecraft nemění, a ostatní klíče (`detectors`, `go2rtc`…) musí zůstat
   přesně jak jsou.
+- **Tajné údaje v configu go2rtc a Frigate** Homecraft nedostane. Při čtení
+  (`GET /api/config` go2rtc, `GET /api/config/raw` Frigate) doplněk nahradí
+  značkou `__hfb_redacted__` každou hodnotu s heslem v URL (`rtsp://jméno:heslo@`,
+  `tapo://heslo@`…), s tajným argumentem (`?password=`, `&token=`, `key`,
+  `secret`, `auth`…) a každou hodnotu pod klíčem jako `password`, `token`,
+  `api_key`, `secret` nebo `…_password`, `…_key` (např. `mqtt.password`,
+  `genai.api_key`). Zbytek souboru (komentáře, pořadí, uvozovky) zůstane, jak
+  je. Při zápisu doplněk každou značku vrátí na hodnotu ze stejného místa
+  v aktuálním configu, ještě před kontrolou obsahu. Značku na místě, kde
+  v aktuálním configu tajný údaj není, odmítne (`refused_content`), takže se
+  značka do souboru nikdy nezapíše.
 
 **Co doplněk o sobě posílá** (v úvodní zprávě `hello`, aby šla žádost
 o spárování poznat): veřejný klíč, název Home Assistantu (`location_name`,

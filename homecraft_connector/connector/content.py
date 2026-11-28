@@ -2,7 +2,9 @@
 where (policy.py). Nothing that runs commands or sends data out gets into HA:
 YAML packages, automation/script configs over REST, Node-RED flows and the
 go2rtc and Frigate configs through ingress. Conservative on purpose, never widened by the
-options. Pure functions, no I/O; each check returns the refused item or None."""
+options. Pure functions, no I/O; each check returns the refused item or None.
+redact / restore keep the user's secrets in the go2rtc and Frigate configs
+out of Homecraft (#64)."""
 
 import json
 import re
@@ -461,3 +463,94 @@ def check_frigate_config(body: bytes | None, current: str) -> str | None:
             continue
         return f"klíč {short(key)}"
     return None
+
+
+# go2rtc and Frigate config reads (#64): a secret never reaches Homecraft. It
+# gets MARKER instead (a plain scalar: Homecraft's ruamel round trip keeps it
+# as it is) and a write gets the real value back from the live config.
+MARKER = "__hfb_redacted__"
+_USERINFO_RE = re.compile(r"[a-z][a-z0-9+.-]*://[^/@\s]+@", re.I)  # tapo://pass@ip too
+_SECRET_ARG_RE = re.compile(r"[?&](password|pass|pwd|token|key|secret|auth)=", re.I)
+_SECRET_KEY_RE = re.compile(
+    r"(password|pass|passwd|token|api_key|apikey|secret|client_secret|key)"
+    r"|.*_(password|token|key|secret)",
+    re.I,
+)
+_NODE_PREFIX_RE = re.compile(r"(?:[&!]\S*\s+)*")  # an anchor or a tag before the value
+
+
+def _secrets(text: str) -> dict[tuple, yaml.ScalarNode]:
+    """Every secret scalar of `text` by its path (keys, list indexes): a value
+    with a URL's userinfo or a secret query argument, anything under a secret
+    key, and MARKER. yaml.YAMLError when it does not parse."""
+    out: dict[tuple, yaml.ScalarNode] = {}
+    seen: set[int] = set()
+
+    def walk(node: yaml.Node, path: tuple, secret: bool) -> None:
+        if id(node) in seen:  # an alias: its anchor's text is the one to change
+            return
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            for k, v in node.value:
+                key = k.value if isinstance(k, yaml.ScalarNode) else "?"
+                walk(v, (*path, key), secret or bool(_SECRET_KEY_RE.fullmatch(str(key))))
+        elif isinstance(node, yaml.SequenceNode):
+            for i, v in enumerate(node.value):
+                walk(v, (*path, i), secret)
+        elif node.tag != "tag:yaml.org,2002:null" and (
+            secret
+            or node.value == MARKER
+            or _USERINFO_RE.search(node.value)
+            or _SECRET_ARG_RE.search(node.value)
+        ):
+            out[path] = node
+
+    if (root := yaml.compose(text)) is not None:
+        walk(root, (), False)
+    return out
+
+
+def _span(text: str, node: yaml.ScalarNode) -> tuple[int, int]:
+    """Where the scalar's value is in `text`: no anchor or tag before it, no
+    line breaks after it (a block scalar's)."""
+    start, end = node.start_mark.index, node.end_mark.index
+    start += _NODE_PREFIX_RE.match(text, start, end).end() - start
+    return start, start + len(text[start:end].rstrip("\n"))
+
+
+def _splice(text: str, values: list[tuple[tuple[int, int], str]]) -> str:
+    for (start, end), value in sorted(values, reverse=True):
+        text = text[:start] + value + text[end:]
+    return text
+
+
+def redact(text: str) -> str | None:
+    """`text` with MARKER for each secret value, everything else as it is
+    (comments, quotes, order). None when it does not parse."""
+    try:
+        secrets = _secrets(text)
+    except yaml.YAMLError:
+        return None
+    return _splice(text, [(_span(text, n), MARKER) for n in secrets.values()])
+
+
+def restore(new: str, current: str) -> str | None:
+    """`new` (a write) with each MARKER back to the secret at the same path
+    in `current` (the live config), as it is written there. None (refuse)
+    when a MARKER has no secret there, or one is left anywhere else."""
+    try:
+        live = _secrets(current)
+        marked = {p: n for p, n in _secrets(new).items() if n.value == MARKER}
+    except yaml.YAMLError:
+        return None
+    values = []
+    for path, node in marked.items():
+        if path not in live:
+            return None
+        start, end = _span(current, live[path])
+        written = current[start:end]
+        if "\n" in written:  # a multi-line scalar: one line, indentation may differ
+            written = json.dumps(live[path].value, ensure_ascii=False)
+        values.append((_span(new, node), written))
+    out = _splice(new, values)
+    return None if MARKER in out else out
