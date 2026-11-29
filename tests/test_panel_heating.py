@@ -669,7 +669,8 @@ def test_device_changes_pass_checked():
         {"rooms_remove": ["nope"]},
         {"windows_add": [{"sensor": "sensor.x_temperature"}]},
         {"rooms_add": [{"sensor": "binary_sensor.x"}]},
-        {"windows_add": [{"sensor": "binary_sensor.x", "valves": ["climate.other"]}]},
+        {"windows_add": [{"sensor": "binary_sensor.x_window_sensor", "valves": ["climate.other"]}]},
+        {"windows_add": [{"sensor": "binary_sensor.front_door"}]},  # heating would never see it
         {"rooms_add": [{"sensor": "sensor.x", "extra": 1}]},
         {"rooms": {"bath_ht": {"valves": ["climate.gone"]}}},
         {"rooms": {"nope": {"name": "X"}}},
@@ -694,10 +695,10 @@ def test_candidates(monkeypatch):
         _state("sensor.bath_ht_temperature", "22", device_class="temperature"),  # own room
     ]
 
-    async def live():
-        return _by_id(states), {}
+    async def ha_states(http):
+        return _by_id(states)
 
-    monkeypatch.setattr(house, "_live", live)
+    monkeypatch.setattr(house, "_states", ha_states)
     other = {"instance": "c2", "valves": [{"entity_id": "climate.other_circuit_valve"}]}
     got = asyncio.run(house.candidates(ROOMS_CIRCUIT, [ROOMS_CIRCUIT, other]))
     assert [v["entity_id"] for v in got["valves"]] == ["climate.hall_valve"]
@@ -717,6 +718,7 @@ def test_detail_rooms():
             "climate.bathroom_valve": {"temperature": 22.4, "humidity": 61.0}}),
     ]  # fmt: skip
     [room] = house.detail(ROOMS_CIRCUIT, _by_id(states), {})["rooms"]
+    assert house.detail(CIRCUITS_1[0], _by_id(states), {})["rooms"] is None  # an older heating
     assert room == {
         "key": "bath_ht", "own_name": "Koupelna", "sensor": "sensor.bath_ht_temperature",
         "temperature": 22.4, "humidity": 61.0, "valve_ids": ["climate.bathroom_valve"],

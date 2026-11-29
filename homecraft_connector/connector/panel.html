@@ -425,7 +425,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
       <div class="stack sm" data-sub="valves" role="tabpanel">
         <div class="rows" id="valveRows"></div>
         <div id="valveAdd"></div>
-        <h3 class="t">Teploměry místností</h3>
+        <h3 class="t" id="roomTitle">Teploměry místností</h3>
         <p class="help" id="roomEmpty">Okruh nemá žádný teploměr. Hlavice pak reguluje podle čidla u radiátoru.</p>
         <div class="rows" id="roomRows"></div>
         <div id="roomAdd"></div>
@@ -1426,7 +1426,7 @@ function renderCircuits() {
   $("heatEmpty").hidden = list.length > 0;
   $("heatEmptyText").textContent = house.error || HEAT_EMPTY;
   show("heatMsg", list.length && house.error ? house.error : "", true);
-  if (!list.some((c) => c.instance === circ)) { circ = list.length ? list[0].instance : null; circData = null; }
+  if (!list.some((c) => c.instance === circ)) { circ = list.length ? list[0].instance : null; circData = null; addOpen = addDraft = null; }
   $("circList").replaceChildren(...list.map((c) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -1442,7 +1442,7 @@ function renderCircuits() {
     body.append(line(c.name, "n"), line(n + plural(n, " hlavice", " hlavice", " hlavic") + " · "
       + (c.heating ? "topí " + heating : "útlum"), "m"));
     b.append(dot, body);
-    b.onclick = () => { circ = c.instance; circData = null; renderCircuits(); renderCircuit(); refreshCircuit(); };
+    b.onclick = () => { circ = c.instance; circData = null; addOpen = addDraft = null; renderCircuits(); renderCircuit(); refreshCircuit(); };
     return b;
   }));
 }
@@ -1545,37 +1545,18 @@ function windowRow(w) {
     (value) => { (draftOf().windows[w.key] ??= {}).name = value; }, "wn")) : line(w.name || "Okno", "n"),
   line(w.open ? "otevřeno" + since : "zavřeno", "m"));
   // Without a key (an older Homecraft) the window cannot be saved: read only.
-  const picked = dw.valves ?? w.valve_ids;
+  const live = new Set(circValves().map((v) => v.entity_id));
+  const picked = (dw.valves ?? w.valve_ids).filter((id) => live.has(id) || !circData.valves.some((v) => v.entity_id === id));
   const removed = w.key && draftValue().remove.windows.includes(w.key);
   if (removed) {
     row.classList.add("gone");
     body.append(line("Bude odebráno z okruhu.", "m warn"));
   } else if (w.key && circValves().length) {
-    const chips = document.createElement("div");
-    chips.className = "chips";
-    chips.setAttribute("role", "group");
-    chips.setAttribute("aria-label", "Hlavice, které okno " + (w.name || "") + " zavře");
-    chips.append(line("Zavře:", "cl"), ...circValves().map((v) => {
-      const on = picked.includes(v.entity_id);
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip";
-      b.textContent = v.name;
-      b.dataset.fk = "wc:" + w.key + ":" + v.entity_id;
-      b.setAttribute("aria-pressed", String(on));
-      b.disabled = saving_;
-      b.onclick = () => {
-        const d = draftOf().windows[w.key] ??= {};
-        // Only this circuit's valves: one the report still names but the circuit lost goes too.
-        d.valves = circValves().map((x) => x.entity_id)
-          .filter((id) => id === v.entity_id ? !on : picked.includes(id));
-        renderCircuit();
-      };
-      return b;
-    }));
-    body.append(chips);
+    // Only this circuit's valves: one the report still names but the circuit lost goes too.
+    body.append(valveChips("Zavře:", "Hlavice, které okno " + (w.name || "") + " zavře", picked,
+      (ids) => { (draftOf().windows[w.key] ??= {}).valves = ids; }, "wc:" + w.key));
   } else if (w.valves.length) body.append(line("Zavře: " + w.valves.join(", "), "m"));
-  if (!picked.length && !removed) body.append(line("Okno nezavírá žádnou hlavici – topí se i při otevřeném okně.", "m warn"));
+  if (!picked.some((id) => live.has(id)) && !removed) body.append(line("Okno nezavírá žádnou hlavici – topí se i při otevřeném okně.", "m warn"));
   row.append(body);
   if (w.key) row.append(removeButton("windows", w.key, w.name || "okno"));
   if (w.key && !removed) {
@@ -1590,8 +1571,8 @@ function windowRow(w) {
 
 // --- Devices (homecraft#1011): add / remove valves, windows and room thermometers.
 // HA's candidates are read once per circuit when an add form opens.
-let cands = null;        // {circuit, valves, windows, rooms} or null
-let candsLoading = false;
+let cands = null;        // {circuit, valves, windows, rooms, error?} or null
+let candsLoading = null; // the circuit whose candidates are being read
 let addOpen = null;      // "valves" | "windows" | "rooms": the open add form
 let addDraft = null;     // {sensor, name, valves} of the open form
 
@@ -1601,18 +1582,18 @@ function candName(kind, id) {
   return c ? c.name : id;
 }
 async function loadCands() {
-  if ((cands && cands.circuit === circ) || candsLoading) return;
-  candsLoading = true;
-  const asked = circ;
+  if ((cands && cands.circuit === circ && !cands.error) || candsLoading === circ) return;
+  const asked = candsLoading = circ;
+  let got;
   try {
-    const got = await call("GET", "api/heating/candidates?circuit=" + encodeURIComponent(asked));
-    cands = { circuit: asked, ...got };
+    got = { circuit: asked, ...await call("GET", "api/heating/candidates?circuit=" + encodeURIComponent(asked)) };
   } catch (e) {
-    show("circMsg", "Zařízení z Home Assistantu se nepodařilo načíst: " + e.message, true);
-  } finally {
-    candsLoading = false;
-    renderCircuit();
+    // the form says so; opening it again tries again
+    got = { circuit: asked, valves: [], windows: [], rooms: [], error: "Zařízení z Home Assistantu se nepodařilo načíst: " + e.message };
   }
+  if (candsLoading === asked) candsLoading = null;
+  if (asked === circ) cands = got;
+  renderCircuit();
 }
 
 function removeButton(kind, key, name) {
@@ -1666,7 +1647,8 @@ function roomRow(rm) {
     body.append(line("Bude odebrán z okruhu.", "m warn"));
   } else {
     const dr = draftValue().rooms[rm.key] || {};
-    const picked = dr.valves ?? rm.valve_ids;
+    const live = new Set(circValves().map((v) => v.entity_id));
+    const picked = (dr.valves ?? rm.valve_ids).filter((id) => live.has(id));
     body.append(valveChips("Hlavice:", "Hlavice v místnosti " + (rm.own_name || rm.key), picked,
       (ids) => { (draftOf().rooms[rm.key] ??= {}).valves = ids; }, "rc:" + rm.key));
     if (!picked.length) body.append(line("Teploměr neobsluhuje žádnou hlavici.", "m warn"));
@@ -1722,7 +1704,9 @@ function addForm(kind) {
   const sel = document.createElement("select");
   sel.dataset.fk = "as:" + kind;
   sel.disabled = saving_ || !list || !list.length;
-  sel.append(new Option(list ? (list.length ? "Vyberte…" : t.none) : "Načítám…", ""));
+  const failed = cands && cands.circuit === circ && cands.error;
+  sel.append(new Option(failed ? "Nepodařilo se načíst" : list ? (list.length ? "Vyberte…" : t.none) : "Načítám…", ""));
+  if (failed) sel.disabled = true;
   for (const c of list || []) {
     const o = new Option(c.name === c.entity_id ? c.entity_id : c.name + " (" + c.entity_id + ")", c.entity_id);
     // a window sensor heating never sees (not binary_sensor.<room>_window_sensor): the technician renames it
@@ -1732,6 +1716,7 @@ function addForm(kind) {
   sel.value = addDraft.sensor;
   sel.onchange = () => { addDraft.sensor = sel.value; renderCircuit(); };
   box.append(field(t.pick, sel));
+  if (failed) box.append(line(cands.error + " Zavřete a otevřete formulář znovu.", "m warn"));
   if (kind !== "valves") {
     box.append(field(kind === "windows" ? "Název okna" : "Název místnosti",
       textInput("an:" + kind, addDraft.name, "např. Kuchyň", (v) => { addDraft.name = v; })));
@@ -1803,8 +1788,11 @@ function pendingSave() {
     if (circData.heading) body.heading = body.title;  // the card shows the heading first
     what.push("název okruhu");
   }
+  // valves as they will be: a window / room / new device never names a removed or cancelled one
+  const valid = new Set(circValves().map((v) => v.entity_id));
+  const only = (ids) => ids.filter((id) => valid.has(id));
   for (const v of circData.valves) {
-    if (!Object.hasOwn(dr.valves, v.entity_id)) continue;
+    if (!Object.hasOwn(dr.valves, v.entity_id) || !valid.has(v.entity_id)) continue;
     const n = dr.valves[v.entity_id].trim();
     if (n !== v.own_name) {
       (body.valve_names ??= {})[v.entity_id] = n;
@@ -1816,7 +1804,7 @@ function pendingSave() {
     if (!d) continue;
     const change = {};
     if (d.name !== undefined && d.name.trim() !== w.own_name) change.name = d.name.trim();
-    const dv = d.valves && d.valves.filter((id) => !(dr.remove || { valves: [] }).valves.includes(id));
+    const dv = d.valves && only(d.valves);
     if (dv && (dv.length !== w.valve_ids.length || dv.some((id) => !w.valve_ids.includes(id)))) {
       change.valves = dv;
     }
@@ -1836,7 +1824,7 @@ function pendingSave() {
   }
   for (const [kind, added, word] of [["windows", "nové okno ", "okno "], ["rooms", "nový teploměr ", "teploměr "]]) {
     if (add[kind].length) {
-      body[kind + "_add"] = add[kind].map((a) => ({ sensor: a.sensor, name: a.name, valves: a.valves }));
+      body[kind + "_add"] = add[kind].map((a) => ({ sensor: a.sensor, name: a.name, valves: only(a.valves) }));
       what.push(...add[kind].map((a) => added + (a.name || candName(kind, a.sensor))));
     }
     if (rem[kind].length) {
@@ -1847,7 +1835,7 @@ function pendingSave() {
   for (const rm of circData.rooms || []) {
     const d = (dr.rooms || {})[rm.key];
     if (!d || rem.rooms.includes(rm.key)) continue;
-    const dv = d.valves && d.valves.filter((id) => !rem.valves.includes(id));
+    const dv = d.valves && only(d.valves);
     if (dv && (dv.length !== rm.valve_ids.length || dv.some((id) => !rm.valve_ids.includes(id)))) {
       (body.rooms ??= {})[rm.key] = { valves: dv };
       what.push("teploměr " + (rm.own_name || rm.key));
@@ -1989,9 +1977,12 @@ function renderCircuit() {
       ...dr.add.windows.map((a, i) => addedRow("windows", i, a.name || candName("windows", a.sensor), a.sensor)));
     $("roomRows").replaceChildren(...(d ? (d.rooms || []).map(roomRow) : []),
       ...dr.add.rooms.map((a, i) => addedRow("rooms", i, a.name || candName("rooms", a.sensor), a.sensor)));
-    for (const k of ["valves", "windows", "rooms"]) $(k.slice(0, -1) + "Add").replaceChildren(d ? addForm(k) : "");
+    for (const k of ["valves", "windows", "rooms"]) $(k.slice(0, -1) + "Add").replaceChildren(d && (k !== "rooms" || d.rooms != null) ? addForm(k) : "");
   });
-  $("roomEmpty").hidden = !d || (d.rooms || []).length + draftValue().add.rooms.length > 0;
+  // an older heating has no room thermometers (rooms null): no section
+  const rooms = d && d.rooms != null;
+  for (const id of ["roomTitle", "roomRows", "roomAdd"]) $(id).hidden = !rooms;
+  $("roomEmpty").hidden = !rooms || d.rooms.length + draftValue().add.rooms.length > 0;
   $("circRename").disabled = !d || saving_;
   $("circRename").setAttribute("aria-expanded", String(!$("circNameField").hidden));
   if (document.activeElement !== $("circName")) $("circName").value = d ? draftValue().name ?? circName(d) : "";

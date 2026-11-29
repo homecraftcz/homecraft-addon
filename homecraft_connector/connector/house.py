@@ -378,8 +378,9 @@ def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> d
                 "key": _name(r.get("key")),
                 "own_name": _name(r.get("name")),
                 "sensor": sensor,
+                # per field: the live report may lack a temperature the sensor has
                 "temperature": _num(values.get("temperature"))
-                if values
+                if _num(values.get("temperature")) is not None
                 else _num((states.get(sensor) or {}).get("state")),
                 "humidity": _num(values.get("humidity")),
                 "valve_ids": valve_ids,
@@ -398,7 +399,8 @@ def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> d
             key: _helper_value(key, states.get(prefix + instance) or {})
             for key, (prefix, *_) in HELPERS.items()
         },
-        "rooms": rooms,
+        # None: an older heating without room thermometers (no "rooms" in the report)
+        "rooms": rooms if "rooms" in circuit else None,
         "mode": (states.get(f"input_select.heating_mode_{instance}") or {}).get("state"),
         "weather_ok": {"on": True, "off": False}.get(weather_ok),
         "outdoor": _outdoor(states),
@@ -423,6 +425,7 @@ DEVICE_FIELDS = (
     "rooms_remove",
 )
 ENTITY = re.compile(r"(climate|binary_sensor|sensor)\.[a-z0-9_]{1,200}")
+WINDOW_ID = re.compile(r"binary_sensor\.[a-z0-9_]+?_window_sensor(_\d+)?")
 ADD_PREFIX = {"valves_add": "climate.", "windows_add": "binary_sensor.", "rooms_add": "sensor."}
 
 
@@ -472,6 +475,8 @@ def device_changes(body: dict, circuit: dict) -> dict:
             if not isinstance(a, dict) or not set(a) <= {"sensor", "name", "valves"}:
                 raise ValueError(f"{key}: sensor, name and valves")
             [sensor] = _entity_list([a.get("sensor")], f"{key}.sensor", ADD_PREFIX[key])
+            if key == "windows_add" and not WINDOW_ID.fullmatch(sensor):
+                raise ValueError(f"{key}.sensor: binary_sensor.<room>_window_sensor")
             item = {
                 "sensor": sensor,
                 "valves": _entity_list(a.get("valves", []), f"{key}.valves", "climate."),
@@ -506,14 +511,12 @@ def device_changes(body: dict, circuit: dict) -> dict:
     return out
 
 
-WINDOW_ID = re.compile(r"binary_sensor\.[a-z0-9_]+?_window_sensor(_\d+)?")
-
-
 async def candidates(circuit: dict, circuits: list) -> dict:
     """HA's entities the circuit could add: valves of no circuit, window / door
     sensors and temperature sensors it does not have. A window sensor carries
     `ok`: named binary_sensor.<room>_window_sensor, else heating never sees it."""
-    states, _ = await _live()
+    async with aiohttp.ClientSession() as http:
+        states = await _states(http)  # no registry: only states are read
     used = {v.get("entity_id") for c in _items(circuits) for v in _items(c.get("valves"))}
     own = {
         s
