@@ -115,7 +115,7 @@ GO2RTC_KEYS = frozenset({"webrtc"})
 FRIGATE_MQTT_OFF = canonical({"enabled": False})
 FRIGATE_ROLES = frozenset({"record", "detect"})
 FRIGATE_INPUT_RE = re.compile(r"rtsp://172\.30\.32\.1:8554/[A-Za-z0-9_-]+")
-FRIGATE_OBJECT_RE = re.compile(r"[a-z_]+")
+FRIGATE_OBJECT_RE = re.compile(r"[a-z][a-z0-9_ ]{0,39}")  # `traffic light`
 
 
 def _int(low: int, high: int):
@@ -161,6 +161,7 @@ def _track_ok(value: object) -> bool:
 # A camera's leaves Homecraft manages: path -> check. A leaf is any value
 # that is not a mapping (a list too).
 FRIGATE_CAMERA_LEAVES = {
+    ("enabled",): _bool,
     ("ffmpeg", "inputs"): _inputs_ok,
     ("detect", "enabled"): _bool,
     ("detect", "width"): _int(1, 3840),
@@ -173,6 +174,8 @@ FRIGATE_CAMERA_LEAVES = {
     ("record", "alerts", "retain", "days"): _int(1, 90),
     ("record", "detections", "retain", "days"): _int(1, 90),
 }
+# The mappings on the way to a leaf: ("record",), ("record", "alerts")...
+_LEAF_PREFIXES = frozenset(p[:i] for p in FRIGATE_CAMERA_LEAVES for i in range(1, len(p)))
 _INPUTS = ("ffmpeg", "inputs")
 _ABSENT = object()
 
@@ -429,11 +432,11 @@ def check_go2rtc_config(body: bytes | None, current: str) -> str | None:
     return None
 
 
-def _split(cam: object) -> tuple[dict, dict]:
+def _split(cam: object, nulls: bool = True) -> tuple[dict, dict]:
     """A camera as (its managed leaves, everything else), both path -> value.
-    A mapping on the way to a managed leaf is walked (null as an empty one);
-    anything else in its place (a list, a scalar, the camera itself not a
-    mapping) is the user's."""
+    A mapping on the way to a managed leaf is walked (with `nulls` a null as
+    an empty one: the live file, not Homecraft's body); anything else in its
+    place (a list, a scalar, the camera itself not a mapping) is the user's."""
     managed: dict = {}
     rest: dict = {}
 
@@ -442,9 +445,7 @@ def _split(cam: object) -> tuple[dict, dict]:
             p = (*path, key)
             if p in FRIGATE_CAMERA_LEAVES:
                 managed[p] = value
-            elif (value is None or isinstance(value, dict)) and any(
-                m[: len(p)] == p for m in FRIGATE_CAMERA_LEAVES
-            ):
+            elif p in _LEAF_PREFIXES and (isinstance(value, dict) or (nulls and value is None)):
                 walk(value or {}, p)  # `record:` (null) is an empty mapping
             else:
                 rest[p] = value
@@ -460,14 +461,32 @@ def _where(name: object, path: tuple = ()) -> str:
     return "kamera " + ".".join(short(k) for k in (name, *path))
 
 
+def _restream(managed: dict) -> bool:
+    """A camera's inputs are the go2rtc restream (Homecraft's, not the user's URL)."""
+    return _INPUTS in managed and _inputs_ok(managed[_INPUTS])
+
+
+def _takeover(name: object, managed: dict, have: dict) -> str | None:
+    """Homecraft never replaces a camera's own inputs (the user's URL or
+    password, or none): that would take the user's camera over."""
+    new = managed.get(_INPUTS, MARKER)  # MARKER: kept as it is
+    if new != MARKER and not _restream(have):
+        if _INPUTS not in have or canonical(new) != canonical(have[_INPUTS]):
+            return f"{_where(name)}: vstupy kamery uživatele Homecraft nepřebírá"
+    return None
+
+
 def _frigate_camera_refused(name: object, cam: object, old: object = _ABSENT) -> str | None:
     """A camera Homecraft adds (`old` _ABSENT) or changes: it needs
     ffmpeg.inputs, every managed leaf it changes passes its check, none is
-    dropped, and nothing else differs from `old` (a new camera has nothing else)."""
+    dropped, the user's own inputs are not replaced (_takeover), and nothing
+    else differs from `old` (a new camera has nothing else)."""
     managed, rest = _split(cam)
     have, kept = _split(old) if old is not _ABSENT else ({}, {})
     if _INPUTS not in managed:
         return f"{_where(name)}: bez ffmpeg.inputs"
+    if old is not _ABSENT and (found := _takeover(name, managed, have)):
+        return found
     for p in [*kept, *(p for p in rest if p not in kept)]:
         if p not in rest or p not in kept or canonical(rest[p]) != canonical(kept[p]):
             return _where(name, p)
@@ -477,12 +496,6 @@ def _frigate_camera_refused(name: object, cam: object, old: object = _ABSENT) ->
         if p not in managed or not FRIGATE_CAMERA_LEAVES[p](managed[p]):
             return _where(name, p)
     return None
-
-
-def _homecraft_camera(cam: object) -> bool:
-    """Homecraft's own camera: ffmpeg.inputs, every managed leaf it has passes."""
-    managed = _split(cam)[0]
-    return _INPUTS in managed and all(FRIGATE_CAMERA_LEAVES[p](v) for p, v in managed.items())
 
 
 def check_frigate_config(body: bytes | None, current: str) -> str | None:
@@ -736,7 +749,26 @@ class _Splice:
         self.block(span)
         self.edits.append((span[0], span[1] + 1, new))
 
+    def scalar_at(self, at: int) -> None:
+        """Refused when lines put at `at` would land inside a block scalar's
+        body or right after it (its end is not for lines to say); anywhere
+        else the final parse check covers a block scalar."""
+        for i, line in enumerate(self.lines[:at]):
+            if _skip(line) or not _BLOCK_SCALAR_RE.search(_COMMENT_RE.sub("", line.rstrip())):
+                continue
+            end = i
+            for j in range(i + 1, len(self.lines)):
+                if not self.lines[j].strip():
+                    continue
+                if _indent(self.lines[j]) <= _indent(line):
+                    break
+                end = j
+            if i < at <= end + 1:
+                raise _Refused(_SHAPE)
+
     def insert(self, at: int, new: list[str]) -> None:
+        if new:
+            self.scalar_at(at)
         if new and at == len(self.lines) and self.lines and not self.lines[-1].endswith("\n"):
             self.lines[-1] += "\n"
         self.edits.append((at, at, new))
@@ -862,32 +894,48 @@ def _leaves_into(
         else:
             sp.replace(entries[key], _block(key, value, child))
             expected[key] = value
+    _append(sp, span, indent, entries, empty, added)
+
+
+def _append(
+    sp: _Splice, span: list[int], indent: int, entries: dict, empty: str, added: list[str]
+) -> None:
+    """`added` after the last of `entries` in the mapping under the key at
+    `span` (Splice.under); `key: {}` / `~` gaining its first entry loses that."""
     if added:
-        sp.block(span)  # a block scalar's end is not for lines to say
         sp.insert(max((s[1] for s in entries.values()), default=span[0]) + 1, added)
-        if empty:  # `key: {}` / `~` gains its first entry
+        if empty:
             sp.head(span[0], indent, "")
 
 
 def _camera_written(name: object, cam: object, live: object) -> None:
-    """Homecraft's camera in its body: managed leaves only; MARKER only for a
-    leaf the live camera (`live`, _ABSENT when new) has and that fails its check."""
-    if name == MARKER:
+    """Homecraft's camera in its body: managed leaves only, each on mappings
+    (no null on the way). MARKER only as a whole leaf the live camera (`live`,
+    _ABSENT when new) has and that fails its check; nowhere else (a name, a
+    list item...). The user's own inputs are never replaced (_takeover)."""
+    if MARKER in canonical(name):
         raise _Refused(f"{MARKER} v cameras")
-    managed, rest = _split(cam)
+    managed, rest = _split(cam, nulls=False)
     if rest:
         raise _Refused(_where(name, next(iter(rest))))
     have = _split(live)[0] if live is not _ABSENT else {}
     for p, v in managed.items():
-        if v == MARKER and (p not in have or FRIGATE_CAMERA_LEAVES[p](have[p])):
-            raise _Refused(f"{MARKER} bez původní hodnoty")
+        if v == MARKER:
+            if p not in have or FRIGATE_CAMERA_LEAVES[p](have[p]):
+                raise _Refused(f"{MARKER} bez původní hodnoty")
+        elif MARKER in canonical(v):
+            raise _Refused(f"{MARKER} v {_where(name, p)}")
+    if live is not _ABSENT and (found := _takeover(name, managed, have)):
+        raise _Refused(found)
 
 
 def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | None]:
     """POST /api/config/save: the live config with Homecraft's `mqtt` and its
     cameras' managed leaves (#67): a camera it has is changed leaf by leaf, a
-    new one added whole, one it leaves out removed only when Homecraft's
-    (_homecraft_camera); passing check_frigate_config."""
+    new one added whole. One it leaves out: on the go2rtc restream and nothing
+    but managed leaves, removed; on the restream with the user's zones, masks...,
+    `enabled: false`; on the user's own inputs, untouched. Passing
+    check_frigate_config."""
 
     def plan(sp: _Splice, new: dict, live: dict, expected: dict) -> None:
         spans = _entries(sp.lines, 0, len(sp.lines), 0)
@@ -924,10 +972,15 @@ def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | N
             if (name in children) != (name in have):
                 raise _Refused(_SHAPE)
             if cam is _ABSENT:
-                if _homecraft_camera(have[name]):
+                managed, rest = _split(have[name])
+                if not _restream(managed):
+                    continue  # the user's camera
+                if not rest:
                     sp.replace(children[name], [])
                     del exp[name]
-            elif name not in have:
+                    continue
+                cam = {"enabled": False}  # the user's zones, masks... stay
+            if name not in have:
                 added += _block(name, cam, indent)
                 exp[name] = cam
             elif not _same(cam, have[name]):
@@ -935,13 +988,10 @@ def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | N
                     raise _Refused(_SHAPE)
                 exp[name] = dict(have[name] or {})
                 _leaves_into(sp, children[name], indent, cam, have[name], exp[name])
-        first, last = spans["cameras"]
-        sp.insert(max((s[1] for s in children.values()), default=first) + 1, added)
-        if not exp and not children:  # nothing there, nothing added
+        _append(sp, spans["cameras"], 0, children, value, added)
+        if not exp and children:  # it lost its last camera
+            sp.head(spans["cameras"][0], 0, " {}")
+        elif not exp:  # nothing there, nothing added
             expected["cameras"] = live["cameras"]
-        elif bool(exp) == bool(
-            value
-        ):  # `cameras: {}` / `~` gains a camera, or it loses its last one
-            sp.head(first, 0, "" if exp else " {}")
 
     return _write(body, current, frozenset({"mqtt", "cameras"}), plan, check_frigate_config)

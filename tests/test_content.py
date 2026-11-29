@@ -468,6 +468,8 @@ def frigate(text: str) -> str | None:
         FRIGATE
         + CAMERA.replace("motion: {days: 7}", "motion: {days: 0}\n      continuous: {days: 0}"),
         FRIGATE + CAMERA.replace(INPUT, RECORD_DETECT),  # a substream for detect
+        FRIGATE + CAMERA.replace("[person]", f"[person, traffic light, {'a' * 40}]"),
+        FRIGATE + CAMERA.replace("    detect:", "    enabled: false\n    detect:"),
         FRIGATE.replace("[detect]", "[detect]\n    record: {enabled: true}"),  # the user's, a leaf
         FRIGATE
         + CAMERA.replace("width: 640, height: 360, fps: 5", "width: 3840, height: 2160, fps: 30")
@@ -586,11 +588,17 @@ def test_frigate_with_no_config_yet():
         (FRIGATE + CAMERA.replace(INPUT, INPUT * 2), "kamera door.ffmpeg.inputs"),  # detect twice
         (FRIGATE + CAMERA.replace(INPUT, INPUT * 3), "kamera door.ffmpeg.inputs"),
         (FRIGATE + CAMERA.replace("[person]", "[Person]"), "kamera door.objects.track"),
+        (FRIGATE + CAMERA.replace("[person]", "[1st]"), "kamera door.objects.track"),
+        (FRIGATE + CAMERA.replace("[person]", f"[{'a' * 41}]"), "kamera door.objects.track"),
+        (
+            FRIGATE + CAMERA.replace("    detect:", "    enabled: 1\n    detect:"),
+            "kamera door.enabled",
+        ),
         (FRIGATE + CAMERA.replace("[person]", "[]"), "kamera door.objects.track"),
         (FRIGATE + CAMERA.replace("[person]", str(["a"] * 21)), "kamera door.objects.track"),
         (
             FRIGATE.replace("          roles: [detect]", "          roles: [record]"),
-            "kamera garden.ffmpeg.inputs",
+            "kamera garden: vstupy kamery uživatele Homecraft nepřebírá",
         ),  # the user's input, changed
         (
             FRIGATE + CAMERA.replace("alerts: {retain: {days: 7}}", "alerts: {retain: {days: -7}}"),
@@ -1172,11 +1180,83 @@ def test_frigate_write_keeps_the_users_leaf_behind_its_marker():
     assert (out, why) == (TUNED + "    record:\n      enabled: true\n", None)
 
 
-def test_frigate_write_removes_only_homecrafts_camera_whole():
+def test_frigate_write_left_out_camera_removed_disabled_or_kept():
+    # the restream with the user's zones and masks: disabled, all else kept
     out, why = tuned(lambda d: d["cameras"].pop("door"))
-    assert (out, why) == (TUNED.replace(TUNED_DOOR, ""), None)  # zones and masks with it
+    disabled = TUNED.replace("          days: 14\n", "          days: 14\n    enabled: false\n")
+    assert (out, why) == (disabled, None)
+    assert content.frigate_write(b"cameras: {garden: {}}\n", disabled) == (disabled, None)
+    # nothing but managed leaves: removed
+    bare = TUNED.replace(block(TUNED, "      hwaccel_args", "      inputs"), "").replace(
+        block(TUNED, "    motion:", "    objects:"), ""
+    )
+    out, why = content.frigate_write(b"cameras: {garden: {}}\n", bare)
+    assert (out, why) == (bare.replace(block(bare, "  door:", "  garden:"), ""), None)
+    # the user's own input: untouched
     out, why = tuned(lambda d: d["cameras"].pop("garden"))
-    assert (out, why) == (TUNED, None)  # a camera of its own input: kept
+    assert (out, why) == (TUNED, None)
+
+
+def test_frigate_write_never_takes_a_users_camera_over():
+    restream = [{"path": "rtsp://172.30.32.1:8554/garden", "roles": ["detect"]}]
+    out, why = tuned(lambda d: d["cameras"]["garden"]["ffmpeg"].update(inputs=restream))
+    assert (out, why) == (None, "kamera garden: vstupy kamery uživatele Homecraft nepřebírá")
+    no_inputs = "cameras:\n  garden:\n    detect:\n      fps: 5\n"
+    body = yaml.safe_dump({"cameras": {"garden": {"ffmpeg": {"inputs": restream}}}}).encode()
+    assert content.frigate_write(body, no_inputs) == (
+        None,
+        "kamera garden: vstupy kamery uživatele Homecraft nepřebírá",
+    )
+    # so it never becomes Homecraft's: left out, it stays
+    assert content.frigate_write(b"cameras: {}\n", TUNED.replace(TUNED_DOOR, "")) == (
+        TUNED.replace(TUNED_DOOR, ""),
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        (
+            "cameras:\n  door:\n    ffmpeg:\n      inputs: [__hfb_redacted__]\n",
+            "__hfb_redacted__ v kamera door.ffmpeg.inputs",
+        ),
+        (
+            "cameras:\n  door:\n    objects: {track: [person, __hfb_redacted__]}\n",
+            "__hfb_redacted__ v kamera door.objects.track",
+        ),
+        ("cameras:\n  x__hfb_redacted__: {}\n", "__hfb_redacted__ v cameras"),
+        ("cameras:\n  door:\n    record:\n", "kamera door.record"),  # a null on the way
+        ("cameras:\n  door:\n    record: {motion: null}\n", "kamera door.record.motion"),
+        (
+            "cameras:\n  door:\n    record: {alerts: {retain: ~}}\n",
+            "kamera door.record.alerts.retain",
+        ),
+    ],
+)
+def test_frigate_write_refuses_a_marker_or_null_in_homecrafts_values(body, why):
+    assert content.frigate_write(body.encode(), TUNED) == (None, why)
+
+
+def test_a_block_scalar_elsewhere_in_the_camera_is_fine():
+    current = TUNED.replace("    objects:\n      track: [person, car]\n", "").replace(
+        "    record:\n",
+        "    genai:\n      prompt: |\n        Who is at the door?\n\n        # not a comment\n"
+        "    record:\n",
+    )
+    out, why = content.frigate_write(
+        homecraft(
+            content.frigate_read(current), lambda d: door(d).update(objects={"track": ["cat"]})
+        ),
+        current,
+    )
+    assert (out, why) == (
+        current.replace(
+            "          days: 14\n",
+            "          days: 14\n    objects:\n      track:\n        - cat\n",
+        ),
+        None,
+    )
 
 
 def test_frigate_echo_of_a_tuned_camera_is_byte_for_byte():
@@ -1198,9 +1278,9 @@ def test_frigate_echo_of_a_tuned_camera_is_byte_for_byte():
             lambda d: door(d)["detect"].update(fps=6),
         ),  # an anchor in the leaf it changes: the parse check refuses
         (
-            TUNED.replace("    record:\n", "    record:\n      x: |\n        a\n"),
+            TUNED.replace("          days: 14\n", "          days: 14\n      x: |\n        a\n"),
             lambda d: door(d)["record"].update(continuous={"days": 1}),
-        ),  # a block scalar in the block that gets a key
+        ),  # right after a block scalar: where it ends is not for lines to say
         (
             TUNED.replace(
                 "      enabled: true\n      motion",

@@ -546,14 +546,17 @@ verze integrace = nová verze doplňku.
   nejdřív přečte aktuální (`GET /api/config/raw`). Homecraft smí změnit jen
   `mqtt`, a to jen na `enabled: false`, a v `cameras` přidat, změnit nebo
   odebrat kamery. U kamery spravuje jen tyto listy (od 0.30.0, #67):
-  `ffmpeg.inputs` (1–2 vstupy, každý jen restream z go2rtc
+  `enabled`, `ffmpeg.inputs` (1–2 vstupy, každý jen restream z go2rtc
   `rtsp://172.30.32.1:8554/<stream>`, bez jména a hesla, bez `exec:`; role
   `record` / `detect`, každá nejvýš jednou, `detect` vždy), `detect.enabled`,
   `detect.width` 1–3840, `detect.height` 1–2160, `detect.fps` 1–30,
-  `objects.track` (1–20 jmen `[a-z_]+`), `record.enabled`,
+  `objects.track` (1–20 štítků `[a-z][a-z0-9_ ]{0,39}`, např. `traffic light`),
+  `record.enabled`,
   `record.continuous.days` a `record.motion.days` 0–90,
   `record.alerts.retain.days` a `record.detections.retain.days` 1–90.
-  Změněný list musí projít kontrolou, žádný list nesmí zmizet. Vše ostatní
+  Změněný list musí projít kontrolou, žádný list nesmí zmizet. Vstupy kamery,
+  jejíž živé vstupy kontrolou neprojdou (vlastní URL nebo heslo uživatele, nebo
+  žádné), Homecraft nepřepíše: zápis se odmítne. Vše ostatní
   v kameře (zóny, masky, `motion`, `ffmpeg.hwaccel_args`…) musí zůstat přesně
   jak je; nová kamera má jen spravované listy a `ffmpeg.inputs`. Ostatní klíče
   (`detectors`, `go2rtc`…) musí zůstat přesně jak jsou.
@@ -572,15 +575,19 @@ verze integrace = nová verze doplňku.
   souboru vymění jen jejich řádky; zbytek souboru (komentáře, klíče a hesla
   uživatele) zůstane bajt po bajtu. Výsledek musí dát přesně aktuální data se
   změnami Homecraftu, jinak se nezapíše; soubor, jehož řádky nejde bezpečně
-  rozdělit (např. flow mapa na cestě k měněnému listu, block scalar v měněném
-  bloku, duplicitní klíč, kotva nebo merge klíč na cestě), se odmítne. U existující
+  rozdělit (např. flow mapa na cestě k měněnému listu, vložení do block
+  scalaru nebo hned za něj, block scalar v měněném listu, duplicitní klíč,
+  kotva nebo merge klíč na cestě), se odmítne. U existující
   kamery vymění jen řádky změněných listů; chybějící list (a mapy na cestě
   k němu) vloží na konec bloku rodiče s odsazením sourozenců. List, který tělo
-  vynechá, zůstane. Značka u listu ponechá hodnotu uživatele; značka jinde nebo
-  tam, kde hodnota uživatele není, se odmítne. Kameru, kterou Homecraft z těla
-  vynechá, doplněk smaže celou (i se zónami a maskami) jen tehdy, když má
-  `ffmpeg.inputs` a všechny její spravované listy projdou kontrolou; kameru
-  s vlastním vstupem uživatele nikdy. Výsledek pak projde kontrolami výše.
+  vynechá, zůstane; null na cestě k listu se v těle odmítne. Značka jako celá
+  hodnota listu ponechá hodnotu uživatele; značka jinde (v seznamu, ve jménu
+  kamery, mimo list) nebo tam, kde hodnota uživatele není nebo kontrolou
+  projde, se odmítne. Kameru, kterou Homecraft z těla vynechá, doplněk smaže
+  celou, jen když má vstupy z restreamu go2rtc a nic mimo spravované listy.
+  Má-li vstupy z restreamu a k tomu ladění uživatele (zóny, masky, `motion`,
+  `genai`…), dostane `enabled: false` a zbytek zůstane. Kameru s vlastním
+  vstupem uživatele nechá beze změny. Výsledek pak projde kontrolami výše.
 
 **Co doplněk o sobě posílá** (v úvodní zprávě `hello`, aby šla žádost
 o spárování poznat): veřejný klíč, název Home Assistantu (`location_name`,
