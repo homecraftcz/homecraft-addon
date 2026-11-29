@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.31.0
+
+- new: Topení v panelu umí přidat a odebrat hlavice, okenní čidla a
+  teploměry místností (homecraftcz/homecraft#1011). Vybírá se ze zařízení,
+  která už jsou v Home Assistantu (spárovaná např. přes bránu Shelly BLU);
+  Homecraft je po **Uložit** ověří, uloží a nasadí jako dosud názvy. Okenní
+  čidlo musí mít ID `binary_sensor.<místnost>_window_sensor`, jiné panel
+  nenabídne (přejmenuje technik).
+- new: Teploměry místností (topení 1.21.0-beta.3) jsou pod hlavicemi
+  s teplotou, vlhkostí a hlavicemi, které podle nich regulují.
+
 ## 0.30.0
 
 - improved: Kamera ve Frigate se spravuje po listech (#67, homecraftcz/homecraft

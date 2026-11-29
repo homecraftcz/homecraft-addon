@@ -172,7 +172,20 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
   okruhu nesmí být prázdný, název hlavice nebo okna ano = vrátí se název
   z HA), žádnou jinou operaci; v auditu je `heating.save` (okruh, bez
   názvů). Panel posílá jen pole, na která majitel sáhl, takže nepřepíše
-  novější změnu technika; po odmítnutí je drží dál. Když se spojení po
+  novější změnu technika; po odmítnutí je drží dál.
+  **Přidat a odebrat zařízení** (homecraftcz/homecraft#1011): pod hlavicemi
+  **+ Přidat hlavici**, v editoru hlavice **Odebrat z okruhu** (zmizí i z oken
+  a teploměrů), na záložce Okna **+ Přidat okno** (čidlo, název, které
+  hlavice zavře) a **Odebrat**, pod hlavicemi **Teploměry místností**
+  (teplota a vlhkost z `sensor.heating_rooms_<okruh>`, čipy hlavic,
+  **+ Přidat teploměr**, **Odebrat**). Výběr nabízí jen zařízení, která už
+  jsou v HA (`GET /api/heating/candidates`, jen čtení stavů): hlavice
+  žádného okruhu, okenní a dveřní čidla a teploměry, které okruh nemá. Okenní
+  čidlo, které se nejmenuje `binary_sensor.<místnost>_window_sensor`, vybrat
+  nejde (topení by ho nepoznalo, přejmenuje technik). Ukládá se stejně
+  (`heating.save`); Homecraft si před uložením načte inventář HA a výběr
+  znovu ověří (zařízení v HA, správný druh, ne hlavice jiného okruhu).
+  Když se spojení po
   odeslání přeruší nebo Homecraft do 5 minut neodpoví, panel napíše
   „Spojení se přerušilo, nevíme, jestli se změna uložila – zkontrolujte za
   chvíli.“
