@@ -469,6 +469,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
       <div class="stack sm" data-sub="household" role="tabpanel">
         <p class="help">Podle toho vám poradce navrhuje změny. Hodnoty u hlavic nikdy nepřekročí.</p>
         <div id="hhMsg" class="msg" role="status"></div>
+        <div class="btns" hidden><button type="button" class="sf" id="hhRetry">Zkusit znovu</button></div>
         <div class="stack sm" id="hhForm" hidden>
           <h3 class="h">Kdo tu žije</h3>
           <div class="occ" id="hhOccupants"></div>
@@ -1774,7 +1775,7 @@ function renderCircuit() {
   $("bOverrun").textContent = boiler.overrun != null ? num(boiler.overrun) + " min" : "–";
   renderBoilerSource();
   renderAdvice();
-  if (subTab === "household" && !hh.loaded && !hh.busy) loadHousehold();
+  if (subTab === "household" && !hh.busy && !hh.failed && (!hh.loaded || hh.declinedStale)) loadHousehold(hh.loaded);
 }
 
 // The heat source the technician set in Homecraft, from the features report
@@ -2027,6 +2028,7 @@ $("adviseBtn").onclick = () => { if (circ) analyse(circ); };
 
 // --- Nechci (#63): heating.advice_decline through Homecraft.
 let declining = null;  // [instance, finding] the dialog is for
+let declineBusy = false;  // the dialog stays open (and bound to `declining`) while its request runs
 function openDecline(instance, f) {
   disarmApply();
   declining = [instance, f];
@@ -2036,39 +2038,44 @@ function openDecline(instance, f) {
   $("declineOk").disabled = false;
   $("declineDlg").showModal();
 }
-$("declineClose").onclick = $("declineCancel").onclick = () => $("declineDlg").close();
+function setDeclineBusy(busy) {
+  declineBusy = busy;
+  for (const id of ["declineOk", "declineCancel", "declineClose", "declineReason"]) $(id).disabled = busy;
+}
+$("declineClose").onclick = $("declineCancel").onclick = () => { if (!declineBusy) $("declineDlg").close(); };
+$("declineDlg").oncancel = (e) => { if (declineBusy) e.preventDefault(); };  // Esc
 $("declineOk").onclick = async () => {
   const [instance, f] = declining;
-  const a = advice[instance];
   const reason = $("declineReason").value.trim();
-  $("declineOk").disabled = true;
+  setDeclineBusy(true);
   show("declineMsg", "Odmítám…");
   try {
     await call("POST", "api/heating/advice/decline", { instance, finding_id: f.finding_id, ...(reason ? { reason } : {}) });
   } catch (e) {
+    setDeclineBusy(false);
     show("declineMsg", e.message, true);
-    $("declineOk").disabled = e.code === "stale";
-    if (e.code === "stale") { a.stale = true; if (instance === circ) renderAdvice(true); }
+    if (e.code === "stale") {
+      $("declineOk").disabled = true;
+      advice[instance].stale = true;
+      if (instance === circ) renderAdvice(true);
+    }
     return;
   }
+  setDeclineBusy(false);
   $("declineDlg").close();
-  // As Homecraft's kept analysis: the finding and any of the same rule and subject are declined.
-  for (const x of a.data.findings) {
-    if (x.finding_id && (x === f || (x.rule === f.rule && x.subject === f.subject))) {
-      Object.assign(x, { declined: true, finding_id: null, change_id: null });
-    }
-  }
-  a.msg = ["Návrh je odmítnutý. Zrušit to jde v Domácnosti.", "ok"];
-  hh.loaded = false;  // its declined list changed
-  if (instance === circ) renderAdvice(true);
+  hh.declinedStale = true;  // Domácnost refreshes its declined list
+  // Homecraft's kept analysis has the declined findings marked: shown again, no new HA read or AI call.
+  await analyse(instance, "Návrh je odmítnutý. Zrušit to jde v Domácnosti. ");
 };
 
 // --- Domácnost (#63): household.get / household.save / household.undecline through Homecraft.
-// The form is built from Homecraft's profile on load and save only, so typing is never overwritten.
+// The form is built from Homecraft's profile on the first load and on save only, so
+// typing is never overwritten; other changes refresh just the declined list.
 const OCCUPANTS = [["elderly", "Starší lidé"], ["small_children", "Malé děti"], ["home_office", "Práce z domu"]];
 const STYLES = [["comfort", "Pohodlí"], ["balanced", "Vyváženě"], ["saving", "Úspora"]];
 const BY = { owner: "majitel", technician: "technik" };
-const hh = { data: null, loaded: false, busy: false, style: "balanced" };
+// failed: the last load failed, no automatic retry until Zkusit znovu
+const hh = { data: null, loaded: false, busy: false, failed: false, declinedStale: false, style: "balanced" };
 
 // Homecraft drops its kept analyses when the profile changes: their buttons go off.
 function adviceOutdated() {
@@ -2076,20 +2083,32 @@ function adviceOutdated() {
   renderAdvice(true);
 }
 
-async function loadHousehold() {
+// The whole form on the first load, else (onlyDeclined) just the declined list.
+async function loadHousehold(onlyDeclined) {
   hh.busy = true;
-  show("hhMsg", "Načítám…");
+  hh.declinedStale = false;
+  $("hhRetry").parentElement.hidden = true;
+  if (!onlyDeclined) show("hhMsg", "Načítám…");
   try {
-    hh.data = await call("GET", "api/household");
-    hh.loaded = true;
-    show("hhMsg", "");
-    renderHousehold();
+    const r = await call("GET", "api/household");
+    hh.failed = false;
+    if (onlyDeclined && hh.data) hh.data.household.declined = (r.household || {}).declined || [];
+    else {
+      hh.data = r;
+      hh.loaded = true;
+      show("hhMsg", "");
+      renderHousehold();
+    }
   } catch (e) {
+    hh.failed = true;
     show("hhMsg", e.message, true);
+    $("hhRetry").parentElement.hidden = false;
   } finally {
     hh.busy = false;
+    if (hh.data) renderDeclined();
   }
 }
+$("hhRetry").onclick = () => loadHousehold(hh.loaded);
 
 function numInput(value, label) {
   const i = mk("input", "num");
@@ -2129,7 +2148,8 @@ function renderHousehold() {
     const r = rooms[v.id] || {};
     const tr = mk("tr");
     tr.dataset.id = v.id;
-    const name = String(v.name || v.id);
+    tr.dataset.name = String(v.name || v.id);
+    const name = tr.dataset.name;
     const locked = mk("input");
     Object.assign(locked, { type: "checkbox", checked: r.locked === true });
     locked.setAttribute("aria-label", "Neměnit: " + name);
@@ -2175,26 +2195,48 @@ function renderDeclined() {
   $("hhDeclinedEmpty").hidden = list.length > 0;
 }
 
+// A temperature field: null when empty, a number, or undefined when what was typed
+// is not one (type=number reports that as badInput with an empty value).
+function tempValue(i) {
+  i.removeAttribute("aria-invalid");
+  if (i.validity.badInput) return undefined;
+  const raw = i.value.trim().replace(",", ".");
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+// The form as household.save's profile; null (fields marked) when a temperature is not a number.
 function householdBody() {
   const occupants = {};
   for (const c of $("hhOccupants").querySelectorAll("[data-occ]")) occupants[c.dataset.occ] = c.checked;
   const rooms = {};
+  const bad = [];
   for (const tr of $("hhValves").tBodies[0].rows) {
     const [min, max, locked, note] = [...tr.querySelectorAll("input")];
-    const n = (i) => i.value === "" ? null : Number(i.value);
-    const room = { min_temp: n(min), max_temp: n(max), locked: locked.checked, note: note.value.trim() };
+    const [lo, hi] = [tempValue(min), tempValue(max)];
+    for (const [i, v] of [[min, lo], [max, hi]]) {
+      if (v === undefined) { i.setAttribute("aria-invalid", "true"); bad.push(tr.dataset.name); }
+    }
+    const room = { min_temp: lo, max_temp: hi, locked: locked.checked, note: note.value.trim() };
     if (room.min_temp != null || room.max_temp != null || room.locked || room.note) rooms[tr.dataset.id] = room;
+  }
+  if (bad.length) {
+    show("hhMsg", "Teplota není číslo: " + [...new Set(bad)].join(", ") + ".", true);
+    return null;
   }
   return { occupants, style: hh.style, notes: $("hhNotes").value.trim(), rooms };
 }
 
 $("hhSave").onclick = async () => {
   if (hh.busy) return;
+  const body = householdBody();
+  if (!body) return;
   hh.busy = true;
   $("hhSave").disabled = true;
   show("hhMsg", "Ukládám…");
   try {
-    const r = await call("POST", "api/household", { household: householdBody() });
+    const r = await call("POST", "api/household", { household: body });
     if (r.household) hh.data.household = r.household;
     renderHousehold();
     $("hhMsg").textContent = "Uloženo. Poradce s tím počítá od příští analýzy.";
@@ -2205,6 +2247,7 @@ $("hhSave").onclick = async () => {
   } finally {
     hh.busy = false;
     $("hhSave").disabled = false;
+    renderDeclined();
   }
 };
 
@@ -2212,6 +2255,7 @@ async function undecline(id) {
   if (hh.busy) return;
   hh.busy = true;
   renderDeclined();
+  let stale = false;
   try {
     const r = await call("POST", "api/household/undecline", { declined_id: id });
     if (r.household) hh.data.household.declined = r.household.declined;
@@ -2219,10 +2263,12 @@ async function undecline(id) {
     adviceOutdated();
   } catch (e) {
     show("hhMsg", e.message, true);
+    stale = e.code === "stale";
   } finally {
     hh.busy = false;
     renderDeclined();
   }
+  if (stale) await loadHousehold(true);  // gone meanwhile: the list as Homecraft has it now
 }
 
 // One POST per key at a time; a newer value waits and goes after it.

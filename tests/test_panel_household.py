@@ -135,6 +135,17 @@ def test_refused_bodies(run_panel, agent, monkeypatch, path, body):
     ("method", "path", "code", "message", "status", "shown", "target"),
     [
         ("GET", "/api/household", "unknown_op", "Unknown operation", 502, "neumí", "household"),
+        ("GET", "/api/household", "unknown", "", 502, "neodpověděl včas", "household"),
+        ("GET", "/api/household", "offline", "", 409, "teď nejde načíst", "household"),
+        (
+            "POST",
+            "/api/household",
+            "unknown",
+            "",
+            502,
+            "nevíme, jestli se změna uložila",
+            "household",
+        ),
         ("POST", "/api/household", "unknown_op", "", 502, "profil domácnosti neumí", "household"),
         (
             "POST",

@@ -632,6 +632,18 @@ def _ha_user(request: web.Request) -> str | None:
     return "".join(c for c in name if c.isprintable()).strip()[:HA_USER_MAX] or None
 
 
+def _with_user(request: web.Request, payload: dict) -> dict:
+    if ha_user := _ha_user(request):
+        payload["ha_user"] = ha_user
+    return payload
+
+
+def _short_text(value: object, name: str, limit: int) -> str:
+    if not isinstance(value, str) or not 0 < len(value) <= limit:
+        raise ValueError(f"{name}: text of at most {limit} characters")
+    return value
+
+
 def _advise_payload(request: web.Request, body: object) -> dict:
     """`{"instance"}` of a reported circuit. ValueError."""
     if not isinstance(body, dict) or _circuit(body.get("instance")) is None:
@@ -643,13 +655,8 @@ def _apply_payload(request: web.Request, body: object) -> dict:
     """`{"instance", "change_id", "ha_user"?}`: a reported circuit, a
     change_id of at most CHANGE_ID_MAX characters. ValueError."""
     payload = _advise_payload(request, body)
-    change_id = body.get("change_id")
-    if not isinstance(change_id, str) or not 0 < len(change_id) <= CHANGE_ID_MAX:
-        raise ValueError(f"change_id: text of at most {CHANGE_ID_MAX} characters")
-    payload["change_id"] = change_id
-    if ha_user := _ha_user(request):
-        payload["ha_user"] = ha_user
-    return payload
+    payload["change_id"] = _short_text(body.get("change_id"), "change_id", CHANGE_ID_MAX)
+    return _with_user(request, payload)
 
 
 async def _heating_advise(request: web.Request) -> web.Response:
@@ -694,13 +701,19 @@ NOTES_MAX = 1000
 ROOMS_MAX = 100
 FINDING_ID_MAX = 32
 REASON_MAX = 200
-HOUSEHOLD_ERRORS = {
-    "offline": "Homecraft není připojený, profil domácnosti teď nejde načíst ani uložit.",
-    "paused": "Homecraft je pozastavený, profil domácnosti teď nejde načíst ani uložit.",
-    "unknown": "Spojení se přerušilo, nevíme, jestli se změna uložila – načtěte profil znovu.",
+HOUSEHOLD_GET_ERRORS = {
+    "offline": "Homecraft není připojený, profil domácnosti teď nejde načíst.",
+    "paused": "Homecraft je pozastavený, profil domácnosti teď nejde načíst.",
+    "unknown": "Homecraft neodpověděl včas, zkuste to za chvíli znovu.",
     "unknown_op": "Tahle verze Homecraftu profil domácnosti neumí.",
     "not_paired": "Doplněk není spárovaný s Homecraftem.",
     "busy": BUSY,
+}
+HOUSEHOLD_ERRORS = {
+    **HOUSEHOLD_GET_ERRORS,
+    "offline": "Homecraft není připojený, profil domácnosti teď nejde uložit.",
+    "paused": "Homecraft je pozastavený, profil domácnosti teď nejde uložit.",
+    "unknown": "Spojení se přerušilo, nevíme, jestli se změna uložila – načtěte profil znovu.",
 }
 DECLINE_ERRORS = {
     **HOUSEHOLD_ERRORS,
@@ -709,18 +722,6 @@ DECLINE_ERRORS = {
     "unknown": "Spojení se přerušilo, nevíme, jestli se návrh odmítl – spusťte analýzu znovu.",
     "stale": "Návrh vypršel, spusťte analýzu znovu.",
 }
-
-
-def _with_user(request: web.Request, payload: dict) -> dict:
-    if ha_user := _ha_user(request):
-        payload["ha_user"] = ha_user
-    return payload
-
-
-def _short_text(value: object, name: str, limit: int) -> str:
-    if not isinstance(value, str) or not 0 < len(value) <= limit:
-        raise ValueError(f"{name}: text of at most {limit} characters")
-    return value
 
 
 def _household_payload(request: web.Request, body: object) -> tuple[dict, str]:
@@ -768,7 +769,9 @@ async def _household(request: web.Request) -> web.Response:
     try:
         result = await request.app[CLIENT].ask("household.get", {})
     except AskError as e:
-        return _ask_error(e, "household.get", HOUSEHOLD, HOUSEHOLD_ERRORS, "Načtení se nepovedlo")
+        return _ask_error(
+            e, "household.get", HOUSEHOLD, HOUSEHOLD_GET_ERRORS, "Načtení se nepovedlo"
+        )
     return web.json_response({**(result if isinstance(result, dict) else {}), "ok": True})
 
 
