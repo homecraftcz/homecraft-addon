@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.30.0
+
+- improved: Kamera ve Frigate se spravuje po listech (#67, homecraftcz/homecraft
+  M64): Homecraft čte a mění jen `enabled`, vstupy (`ffmpeg.inputs`), základ
+  detekce (`detect.enabled`, `width`, `height`, `fps`), sledované objekty
+  (`objects.track`, i štítky jako `traffic light`) a retenci záznamů. Zóny,
+  masky, citlivost pohybu a jiné ladění z UI Frigate zůstanou při každém
+  zápisu bajt po bajtu; do Homecraftu z kamery neodejdou.
+- improved: Kamera, kterou Homecraft vynechá: s restreamem z go2rtc a jen se
+  spravovanými listy, které projdou kontrolou, se smaže, s restreamem
+  a laděním uživatele (zóny, masky, vlastní hodnota listu…) dostane
+  `enabled: false` a zbytek zůstane, s vlastním vstupem
+  uživatele zůstane beze změny. Vlastní vstupy kamery uživatele (jeho URL,
+  heslo) Homecraft nikdy nepřepíše, zápis se odmítne. Kamera, jejíž jméno
+  není text (`1:`), se nečte ani nezapisuje.
+- new: Nepřetržité nahrávání (`record.continuous.days`, 0–90) a oddělený vstup
+  pro detekci (substream): kamera smí mít dva vstupy, každá role (`record`,
+  `detect`) nejvýš jednou a `detect` vždy.
+- improved: `record.motion.days` smí být 0.
+
 ## 0.29.0
 
 - new: **Topení › Domácnost** v panelu (#63, homecraftcz/homecraft#984):

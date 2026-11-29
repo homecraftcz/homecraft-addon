@@ -248,6 +248,7 @@ FRIGATE_SECRETS = (
     "mqtt:\n  enabled: true\n  password: mqpw\ngenai:\n  api_key: AIzaX\n"
     "go2rtc:\n  streams:\n    g: rtsp://a:b@10.0.0.9/live?password=q\n"
     + FRIGATE_YAML[FRIGATE_YAML.index("cameras:") :]
+    + "    zones:\n      steps: {coordinates: '0,0,1,1'}\n"
 )
 
 
@@ -280,7 +281,8 @@ def test_frigate_secrets_stay_in_the_connector(monkeypatch):
         async with fake_ha(monkeypatch, frigate=FRIGATE_SECRETS) as (proxy, posted):
             raw = "/api/hassio_ingress/tokF/api/config/raw"
             read = json.loads(body(await proxy.handle({"method": "GET", "path": raw})))
-            assert not [s for s in ("mqpw", "AIzaX", "a:b@", "=q", "genai") if s in read]
+            leaks = ("mqpw", "AIzaX", "a:b@", "=q", "genai", "zones")
+            assert not [s for s in leaks if s in read]  # a camera: its managed leaves only
             path = "/api/hassio_ingress/tokF/api/config/save?save_option=saveonly"
             off = read.replace("mqtt: __hfb_redacted__", "mqtt:\n  enabled: false")
             assert (await proxy.handle(post(path, off.encode())))["status"] == 200
