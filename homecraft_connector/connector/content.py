@@ -612,7 +612,8 @@ def _projection(cam: object) -> dict:
     return out
 
 
-_NAMES = "jméno kamery musí být text"
+# a noun phrase: refused() appends "není přes Homecraft Connector povolený"
+_NAMES = "jméno kamery, které není text"
 
 
 def frigate_read(text: str) -> str | None:
@@ -628,7 +629,7 @@ def frigate_read(text: str) -> str | None:
     if isinstance(cams := data.get("cameras"), dict):
         if not all(isinstance(n, str) for n in cams):
             raise OpError(
-                "refused_content", f"Frigate: {_NAMES}"
+                "refused_content", "Frigate: jméno kamery musí být text"
             )  # `1:` (an int) would come back `'1':`
         out["cameras"] = {n: _projection(c) for n, c in cams.items()}
     try:

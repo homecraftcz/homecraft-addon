@@ -1377,8 +1377,11 @@ def test_a_camera_name_that_is_not_text_is_refused(name):
         "refused_content",
         "Frigate: jméno kamery musí být text",
     )
-    assert content.frigate_write(b"cameras: {}\n", current) == (None, "jméno kamery musí být text")
+    assert content.frigate_write(b"cameras: {}\n", current) == (
+        None,
+        "jméno kamery, které není text",
+    )
     assert content.frigate_write(f"cameras:\n  {name}: {{}}\n".encode(), "cameras: {}\n") == (
         None,
-        "jméno kamery musí být text",
+        "jméno kamery, které není text",
     )
