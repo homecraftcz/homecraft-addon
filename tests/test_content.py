@@ -444,6 +444,15 @@ CAMERA = """\
 """
 
 
+INPUT = """\
+        - path: rtsp://172.30.32.1:8554/door
+          roles: [record, detect]
+"""
+RECORD_DETECT = INPUT.replace("record, detect", "record") + INPUT.replace(
+    "door\n", "door_sub\n"
+).replace("record, detect", "detect")
+
+
 def frigate(text: str) -> str | None:
     return content.check_frigate_config(text.encode(), FRIGATE)
 
@@ -456,6 +465,10 @@ def frigate(text: str) -> str | None:
         FRIGATE + CAMERA.replace("days: 7", "days: 30").replace("[record, detect]", "[detect]"),
         FRIGATE.split("cameras:")[0] + "cameras:\n" + CAMERA,  # the user's camera removed
         FRIGATE + CAMERA.replace("door", "door_2-b"),
+        FRIGATE
+        + CAMERA.replace("motion: {days: 7}", "motion: {days: 0}\n      continuous: {days: 0}"),
+        FRIGATE + CAMERA.replace(INPUT, RECORD_DETECT),  # a substream for detect
+        FRIGATE.replace("[detect]", "[detect]\n    record: {enabled: true}"),  # the user's, a leaf
         FRIGATE
         + CAMERA.replace("width: 640, height: 360, fps: 5", "width: 3840, height: 2160, fps: 30")
         .replace("days: 7", "days: 90", 1)
@@ -557,9 +570,28 @@ def test_frigate_with_no_config_yet():
             "kamera door.record.motion.days",
         ),
         (
-            FRIGATE + CAMERA.replace("motion: {days: 7}", "motion: {days: 0}"),
-            "kamera door.record.motion.days",
+            FRIGATE + CAMERA.replace("alerts: {retain: {days: 7}}", "alerts: {retain: {days: 0}}"),
+            "kamera door.record.alerts.retain.days",
         ),
+        (
+            FRIGATE + CAMERA.replace("motion: {days: 7}", "continuous: {days: 91}"),
+            "kamera door.record.continuous.days",
+        ),
+        (FRIGATE + CAMERA.replace("[record, detect]", "[record]"), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("[record, detect]", "[]"), "kamera door.ffmpeg.inputs"),
+        (
+            FRIGATE + CAMERA.replace("[record, detect]", "[detect, detect]"),
+            "kamera door.ffmpeg.inputs",
+        ),
+        (FRIGATE + CAMERA.replace(INPUT, INPUT * 2), "kamera door.ffmpeg.inputs"),  # detect twice
+        (FRIGATE + CAMERA.replace(INPUT, INPUT * 3), "kamera door.ffmpeg.inputs"),
+        (FRIGATE + CAMERA.replace("[person]", "[Person]"), "kamera door.objects.track"),
+        (FRIGATE + CAMERA.replace("[person]", "[]"), "kamera door.objects.track"),
+        (FRIGATE + CAMERA.replace("[person]", str(["a"] * 21)), "kamera door.objects.track"),
+        (
+            FRIGATE.replace("          roles: [detect]", "          roles: [record]"),
+            "kamera garden.ffmpeg.inputs",
+        ),  # the user's input, changed
         (
             FRIGATE + CAMERA.replace("alerts: {retain: {days: 7}}", "alerts: {retain: {days: -7}}"),
             "kamera door.record.alerts.retain.days",
@@ -656,7 +688,8 @@ def test_frigate_read_is_mqtt_off_and_cameras_only():
     assert not [s for s in ("mqpw1", "AIza1", "pw2", "genai", "go2rtc", "#") if s in read]
     data = yaml.safe_load(read)
     assert data["mqtt"] == content.MARKER  # not {enabled: false}: the user's broker
-    assert data["cameras"]["garden"] == content.MARKER  # the user's camera: its name only
+    # the user's camera: its managed leaves, the input with a password only marked
+    assert data["cameras"]["garden"] == {"ffmpeg": {"inputs": content.MARKER}}
     assert data["cameras"]["door"] == yaml.safe_load(CAMERA)["door"]  # Homecraft's, as is
     assert yaml.safe_load(content.frigate_read(FRIGATE))["mqtt"] == {"enabled": False}
 
@@ -752,14 +785,29 @@ def test_go2rtc_write_refused(new, why):
 @pytest.mark.parametrize(
     ("new", "why"),
     [
-        (f"cameras:\n  new: {content.MARKER}\n", f"{content.MARKER} bez původní hodnoty"),
-        (f"cameras:\n  door: {content.MARKER}\n", f"{content.MARKER} bez původní hodnoty"),
+        (f"cameras:\n  new: {content.MARKER}\n", "kamera new"),
+        (f"cameras:\n  door: {content.MARKER}\n", "kamera door"),
         (f"mqtt: {{host: {content.MARKER}}}\n", f"{content.MARKER} v mqtt"),
-        (f"cameras:\n  x:\n    ffmpeg: {content.MARKER}\n", f"{content.MARKER} v x"),
+        (f"cameras:\n  x:\n    ffmpeg: {content.MARKER}\n", "kamera x.ffmpeg"),
+        (
+            f"cameras:\n  x:\n    ffmpeg: {{inputs: {content.MARKER}}}\n",
+            f"{content.MARKER} bez původní hodnoty",
+        ),  # a new camera
+        (
+            f"cameras:\n  door:\n    ffmpeg: {{inputs: {content.MARKER}}}\n",
+            f"{content.MARKER} bez původní hodnoty",
+        ),  # door's inputs pass their check
+        (
+            f"cameras:\n  door:\n    detect: {{fps: {content.MARKER}}}\n",
+            f"{content.MARKER} bez původní hodnoty",
+        ),
         (
             f"cameras:\n  {content.MARKER}:\n" + CAMERA.split("\n", 1)[1],
-            f"{content.MARKER} v {content.MARKER}",
+            f"{content.MARKER} v cameras",
         ),  # a key
+        ("cameras:\n  door:\n    zones: {z: {coordinates: '0,0'}}\n", "kamera door.zones"),
+        ("cameras:\n  door:\n    record: {export: {x: 1}}\n", "kamera door.record.export"),
+        ("cameras:\n  door:\n    detect: {fps: 30, x: 1}\n", "kamera door.detect.x"),
         (f"genai: {content.MARKER}\n", "klíč genai"),
         ("mqtt: &m {enabled: false}\ncameras:\n  x: *m\n", "kotva nebo alias"),
         ("cameras: []\n", "klíč cameras"),
@@ -879,16 +927,20 @@ FRIGATE_DOOR = block(FRIGATE_COMMENTED, "  door:", "  # the")
 
 def test_frigate_write_keeps_comments_around_a_changed_or_removed_camera():
     read = content.frigate_read(FRIGATE_COMMENTED)
-    assert yaml.safe_load(read)["cameras"]["garden"] == content.MARKER  # `no`: a string (1.2)
+    garden = yaml.safe_load(read)["cameras"]["garden"]  # `no`: a string (1.2)
+    assert garden == {"detect": {"enabled": content.MARKER}, "ffmpeg": {"inputs": content.MARKER}}
 
     def roles(d):
-        d["cameras"]["door"]["ffmpeg"]["inputs"][0]["roles"] = ["record"]
+        d["cameras"]["door"]["ffmpeg"]["inputs"][0]["roles"] = ["record", "detect"]
 
     out, why = content.frigate_write(homecraft(read, roles), FRIGATE_COMMENTED)
     door = yaml.safe_load(read)["cameras"]["door"]
-    door["ffmpeg"]["inputs"][0]["roles"] = ["record"]
+    door["ffmpeg"]["inputs"][0]["roles"] = ["record", "detect"]
+    inputs = block(FRIGATE_COMMENTED, "      inputs:", "  # the")
     assert (out, why) == (
-        FRIGATE_COMMENTED.replace(FRIGATE_DOOR, "".join(content._block("door", door, 2))),
+        FRIGATE_COMMENTED.replace(
+            inputs, "".join(content._block("inputs", door["ffmpeg"]["inputs"], 6))
+        ),
         None,
     )
 
@@ -1005,5 +1057,189 @@ def test_cameras_null_is_empty(null):
     comment = " # none yet" if "#" in null else ""
     assert (out, why) == (
         f"mqtt: {{enabled: false}}\ncameras:{comment}\n" + "".join(content._block("door", door, 2)),
+        None,
+    )
+
+
+# A camera Homecraft added, then tuned in Frigate's UI (#67): zones, masks and
+# motion tuning are the user's and survive every write.
+TUNED = """\
+mqtt:
+  enabled: false
+cameras:
+  door:  # ours, tuned in Frigate
+    ffmpeg:
+      hwaccel_args: preset-vaapi
+      inputs:
+        - path: rtsp://172.30.32.1:8554/door
+          roles: [record, detect]
+    detect:
+      enabled: true
+      width: 640
+      height: 360
+      fps: 5
+    motion:
+      threshold: 40
+      mask: 0.1,0.1,0.2,0.1,0.2,0.2
+    zones:
+      steps:  # by the door
+        coordinates: 0.1,0.5,0.4,0.5,0.4,0.9
+    objects:
+      track: [person, car]
+    record:
+      enabled: true
+      motion:
+        days: 7  # a week
+      alerts:
+        retain:
+          days: 14
+  garden:
+    ffmpeg:
+      inputs:
+        - path: rtsp://admin:pw3@10.0.0.9/live
+          roles: [detect]
+"""
+TUNED_DOOR = block(TUNED, "  door:", "  garden:")
+
+
+def test_frigate_read_is_the_managed_leaves_only():
+    read = content.frigate_read(TUNED)
+    leaks = ("hwaccel", "threshold", "mask", "zones", "steps", "coordinates", "pw3", "#")
+    assert not [s for s in leaks if s in read]
+    assert yaml.safe_load(read)["cameras"] == {
+        "door": {
+            "ffmpeg": {
+                "inputs": [{"path": "rtsp://172.30.32.1:8554/door", "roles": ["record", "detect"]}]
+            },
+            "detect": {"enabled": True, "width": 640, "height": 360, "fps": 5},
+            "objects": {"track": ["person", "car"]},
+            "record": {"enabled": True, "motion": {"days": 7}, "alerts": {"retain": {"days": 14}}},
+        },
+        "garden": {"ffmpeg": {"inputs": content.MARKER}},  # a password: this leaf only
+    }
+    assert yaml.safe_load(content.frigate_read("cameras:\n  x: {zones: {}}\n  y:\n")) == {
+        "cameras": {"x": {}, "y": {}}
+    }
+
+
+def tuned(change) -> tuple[str | None, str | None]:
+    return content.frigate_write(homecraft(content.frigate_read(TUNED), change), TUNED)
+
+
+def door(d):
+    return d["cameras"]["door"]
+
+
+def test_frigate_write_changes_a_leaf_and_keeps_zones_masks_and_comments():
+    out, why = tuned(lambda d: door(d)["record"]["motion"].update(days=3))
+    assert (out, why) == (TUNED.replace("days: 7  # a week", "days: 3"), None)
+
+
+def test_frigate_write_adds_continuous_recording_at_zero_days():
+    out, why = tuned(lambda d: door(d)["record"].update(continuous={"days": 0}))
+    added = "          days: 14\n      continuous:\n        days: 0\n"
+    assert (out, why) == (TUNED.replace("          days: 14\n", added), None)
+    # and a missing mapping on the way: detections.retain.days
+    out, why = tuned(lambda d: door(d)["record"].update(detections={"retain": {"days": 2}}))
+    added = "          days: 14\n      detections:\n        retain:\n          days: 2\n"
+    assert (out, why) == (TUNED.replace("          days: 14\n", added), None)
+
+
+def test_frigate_write_a_substream_for_detect():
+    inputs = yaml.safe_load(RECORD_DETECT.replace("        -", "-").replace("          r", "  r"))
+    out, why = tuned(lambda d: door(d)["ffmpeg"].update(inputs=inputs))
+    assert why is None
+    old = block(TUNED, "      inputs:", "    detect:")
+    assert out == TUNED.replace(old, "".join(content._block("inputs", inputs, 6)))
+    assert "hwaccel_args: preset-vaapi" in out
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [[["detect"], ["detect"]], [["record"], ["record"]], [["record"]], [["record", "detect"], []]],
+)
+def test_frigate_write_refuses_roles_frigate_refuses(roles):
+    inputs = [{"path": f"rtsp://172.30.32.1:8554/s{i}", "roles": r} for i, r in enumerate(roles)]
+    out, why = tuned(lambda d: door(d)["ffmpeg"].update(inputs=inputs))
+    assert (out, why) == (None, "kamera door.ffmpeg.inputs")
+
+
+def test_frigate_write_keeps_the_users_leaf_behind_its_marker():
+    def garden(d):
+        d["cameras"]["garden"]["record"] = {"enabled": True}
+
+    out, why = tuned(garden)
+    assert (out, why) == (TUNED + "    record:\n      enabled: true\n", None)
+
+
+def test_frigate_write_removes_only_homecrafts_camera_whole():
+    out, why = tuned(lambda d: d["cameras"].pop("door"))
+    assert (out, why) == (TUNED.replace(TUNED_DOOR, ""), None)  # zones and masks with it
+    out, why = tuned(lambda d: d["cameras"].pop("garden"))
+    assert (out, why) == (TUNED, None)  # a camera of its own input: kept
+
+
+def test_frigate_echo_of_a_tuned_camera_is_byte_for_byte():
+    assert tuned(lambda d: None) == (TUNED, None)
+    assert content.frigate_write(b"cameras: {door: {}}\n", TUNED) == (
+        TUNED,
+        None,
+    )  # a leaf left out
+
+
+@pytest.mark.parametrize(
+    ("current", "change"),
+    [
+        (LEAKY_FRIGATE + CAMERA, lambda d: door(d)["detect"].update(fps=6)),  # a flow map
+        (
+            TUNED.replace("fps: 5", "fps: &f 5").replace(
+                "    objects:", "    other: *f\n    objects:"
+            ),
+            lambda d: door(d)["detect"].update(fps=6),
+        ),  # an anchor in the leaf it changes: the parse check refuses
+        (
+            TUNED.replace("    record:\n", "    record:\n      x: |\n        a\n"),
+            lambda d: door(d)["record"].update(continuous={"days": 1}),
+        ),  # a block scalar in the block that gets a key
+        (
+            TUNED.replace(
+                "      enabled: true\n      motion",
+                "      enabled: true\n      enabled: true\n      motion",
+            ),
+            lambda d: door(d)["record"].update(enabled=False),
+        ),  # a duplicate key
+        (
+            TUNED.replace("    record:\n", "    record: &r\n"),
+            lambda d: door(d)["record"].update(enabled=False),
+        ),  # an anchor on the way
+        (
+            MERGE_KEY_FRIGATE,
+            lambda d: d["cameras"]["porch"]["ffmpeg"]["inputs"][0].update(
+                roles=["record", "detect"]
+            ),
+        ),  # a merge key: no line holds porch's ffmpeg
+    ],
+)
+def test_frigate_write_refuses_a_shape_it_cannot_splice(current, change):
+    read = content.frigate_read(current) or content.frigate_read(TUNED)  # a duplicate: no read
+    out, why = content.frigate_write(homecraft(read, change), current)
+    assert out is None and why
+
+
+@pytest.mark.parametrize("empty", ["", " {}", " ~"])
+def test_frigate_write_fills_an_empty_mapping_on_the_way(empty):
+    current = TUNED.replace(
+        "    objects:\n      track: [person, car]\n", f"    objects:{empty}  # later\n"
+    )
+    out, why = content.frigate_write(
+        homecraft(
+            content.frigate_read(current), lambda d: door(d).update(objects={"track": ["cat"]})
+        ),
+        current,
+    )
+    assert (out, why) == (
+        TUNED.replace("      track: [person, car]\n", "      track:\n        - cat\n").replace(
+            "    objects:\n", f"    objects:{' ' if empty else '  '}# later\n"
+        ),
         None,
     )

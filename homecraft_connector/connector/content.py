@@ -108,13 +108,14 @@ CALL_SERVICE_VERSION = 7
 GO2RTC_KEYS = frozenset({"webrtc"})
 
 # Frigate's config (frigate_config, homecraft#967/#968): only `mqtt` (to
-# FRIGATE_MQTT_OFF) and cameras. A camera Homecraft adds or changes is exactly
-# library/cameras' shape (FRIGATE_CAMERA, any other key at any depth refused:
-# ffmpeg args, hwaccel, genai...) and takes the go2rtc restream on the HA host,
+# FRIGATE_MQTT_OFF) and, in each camera, the leaves library/cameras manages
+# (FRIGATE_CAMERA_LEAVES, #67): zones, masks, motion tuning and the rest of a
+# camera stay the user's. Inputs take the go2rtc restream on the HA host,
 # never a camera's own URL, password or exec:.
 FRIGATE_MQTT_OFF = canonical({"enabled": False})
 FRIGATE_ROLES = frozenset({"record", "detect"})
 FRIGATE_INPUT_RE = re.compile(r"rtsp://172\.30\.32\.1:8554/[A-Za-z0-9_-]+")
+FRIGATE_OBJECT_RE = re.compile(r"[a-z_]+")
 
 
 def _int(low: int, high: int):
@@ -131,38 +132,49 @@ def _bool(v: object) -> bool:
 
 
 def _inputs_ok(inputs: object) -> bool:
+    """1-2 restream inputs; each role once over all of them, `detect` required
+    (Frigate refuses anything else)."""
+    if not (isinstance(inputs, list) and 1 <= len(inputs) <= 2):
+        return False
+    if not all(
+        isinstance(i, dict)
+        and i.keys() == {"path", "roles"}
+        and isinstance(i["path"], str)
+        and FRIGATE_INPUT_RE.fullmatch(i["path"])
+        and _strings(i["roles"])
+        and i["roles"]
+        for i in inputs
+    ):
+        return False
+    roles = [r for i in inputs for r in i["roles"]]
+    return set(roles) <= FRIGATE_ROLES and len(roles) == len(set(roles)) and "detect" in roles
+
+
+def _track_ok(value: object) -> bool:
     return (
-        isinstance(inputs, list)
-        and bool(inputs)
-        and all(
-            isinstance(i, dict)
-            and i.keys() == {"path", "roles"}
-            and isinstance(i["path"], str)
-            and FRIGATE_INPUT_RE.fullmatch(i["path"])
-            and _strings(i["roles"])
-            and set(i["roles"]) <= FRIGATE_ROLES
-            for i in inputs
-        )
+        _strings(value)
+        and 1 <= len(value) <= 20
+        and all(FRIGATE_OBJECT_RE.fullmatch(v) for v in value)
     )
 
 
-_DAYS = {"days": _int(1, 90)}
-FRIGATE_CAMERA = {
-    "ffmpeg": {"inputs": _inputs_ok},
-    "detect": {
-        "enabled": _bool,
-        "width": _int(1, 3840),
-        "height": _int(1, 2160),
-        "fps": _int(1, 30),
-    },
-    "objects": {"track": _strings},
-    "record": {
-        "enabled": _bool,
-        "motion": _DAYS,
-        "alerts": {"retain": _DAYS},
-        "detections": {"retain": _DAYS},
-    },
+# A camera's leaves Homecraft manages: path -> check. A leaf is any value
+# that is not a mapping (a list too).
+FRIGATE_CAMERA_LEAVES = {
+    ("ffmpeg", "inputs"): _inputs_ok,
+    ("detect", "enabled"): _bool,
+    ("detect", "width"): _int(1, 3840),
+    ("detect", "height"): _int(1, 2160),
+    ("detect", "fps"): _int(1, 30),
+    ("objects", "track"): _track_ok,
+    ("record", "enabled"): _bool,
+    ("record", "continuous", "days"): _int(0, 90),
+    ("record", "motion", "days"): _int(0, 90),
+    ("record", "alerts", "retain", "days"): _int(1, 90),
+    ("record", "detections", "retain", "days"): _int(1, 90),
 }
+_INPUTS = ("ffmpeg", "inputs")
+_ABSENT = object()
 
 
 def refused(where: str, what: str) -> OpError:
@@ -417,34 +429,68 @@ def check_go2rtc_config(body: bytes | None, current: str) -> str | None:
     return None
 
 
-def _shape_refused(value: object, shape: object, where: str) -> str | None:
-    """`value` against `shape` (a dict of allowed keys, or a check of a leaf):
-    the first path that does not fit, None when it does."""
-    if callable(shape):
-        return None if shape(value) else where
-    if not isinstance(value, dict):
-        return where
-    for key, item in value.items():
-        if key not in shape:
-            return f"{where}.{short(key)}"
-        if found := _shape_refused(item, shape[key], f"{where}.{key}"):
-            return found
+def _split(cam: object) -> tuple[dict, dict]:
+    """A camera as (its managed leaves, everything else), both path -> value.
+    A mapping on the way to a managed leaf is walked (null as an empty one);
+    anything else in its place (a list, a scalar, the camera itself not a
+    mapping) is the user's."""
+    managed: dict = {}
+    rest: dict = {}
+
+    def walk(node: dict, path: tuple) -> None:
+        for key, value in node.items():
+            p = (*path, key)
+            if p in FRIGATE_CAMERA_LEAVES:
+                managed[p] = value
+            elif (value is None or isinstance(value, dict)) and any(
+                m[: len(p)] == p for m in FRIGATE_CAMERA_LEAVES
+            ):
+                walk(value or {}, p)  # `record:` (null) is an empty mapping
+            else:
+                rest[p] = value
+
+    if isinstance(cam, dict):
+        walk(cam, ())
+    else:
+        rest[()] = cam
+    return managed, rest
+
+
+def _where(name: object, path: tuple = ()) -> str:
+    return "kamera " + ".".join(short(k) for k in (name, *path))
+
+
+def _frigate_camera_refused(name: object, cam: object, old: object = _ABSENT) -> str | None:
+    """A camera Homecraft adds (`old` _ABSENT) or changes: it needs
+    ffmpeg.inputs, every managed leaf it changes passes its check, none is
+    dropped, and nothing else differs from `old` (a new camera has nothing else)."""
+    managed, rest = _split(cam)
+    have, kept = _split(old) if old is not _ABSENT else ({}, {})
+    if _INPUTS not in managed:
+        return f"{_where(name)}: bez ffmpeg.inputs"
+    for p in [*kept, *(p for p in rest if p not in kept)]:
+        if p not in rest or p not in kept or canonical(rest[p]) != canonical(kept[p]):
+            return _where(name, p)
+    for p in [*have, *(p for p in managed if p not in have)]:
+        if p in managed and p in have and canonical(managed[p]) == canonical(have[p]):
+            continue
+        if p not in managed or not FRIGATE_CAMERA_LEAVES[p](managed[p]):
+            return _where(name, p)
     return None
 
 
-def _frigate_camera_refused(name: object, cam: object) -> str | None:
-    where = f"kamera {short(name)}"
-    ffmpeg = cam.get("ffmpeg") if isinstance(cam, dict) else None
-    if not isinstance(ffmpeg, dict) or "inputs" not in ffmpeg:  # _inputs_ok: a non-empty list
-        return f"{where}: bez ffmpeg.inputs"
-    return _shape_refused(cam, FRIGATE_CAMERA, where)
+def _homecraft_camera(cam: object) -> bool:
+    """Homecraft's own camera: ffmpeg.inputs, every managed leaf it has passes."""
+    managed = _split(cam)[0]
+    return _INPUTS in managed and all(FRIGATE_CAMERA_LEAVES[p](v) for p, v in managed.items())
 
 
 def check_frigate_config(body: bytes | None, current: str) -> str | None:
     """POST /api/config/save rewrites Frigate's whole config: against `current`
     (GET /api/config/raw just before, "" when there is none) only `mqtt` may
-    change, to `{enabled: false}`, and cameras be added, changed (each passing
-    _frigate_camera_refused) or removed. Every other key stays as it is."""
+    change, to `{enabled: false}`, and cameras be added, changed in their
+    managed leaves (_frigate_camera_refused) or removed. Every other key stays
+    as it is."""
     try:
         new = _load12((body or b"").decode()) or {}
         old = _load12(current) or {}
@@ -461,8 +507,8 @@ def check_frigate_config(body: bytes | None, current: str) -> str | None:
             live = old.get("cameras") if isinstance(old.get("cameras"), dict) else {}
             for name, cam in cams.items():
                 if name in live and canonical(cam) == canonical(live[name]):
-                    continue  # the user's own camera, untouched
-                if found := _frigate_camera_refused(name, cam):
+                    continue  # untouched
+                if found := _frigate_camera_refused(name, cam, live.get(name, _ABSENT)):
                     return found
             continue
         return f"klíč {short(key)}"
@@ -471,14 +517,14 @@ def check_frigate_config(body: bytes | None, current: str) -> str | None:
 
 # go2rtc and Frigate configs (#64): Homecraft reads only what it manages, as
 # a fresh document (no comments, no user keys, so no secrets). A value it
-# manages but that is the user's (a camera not in library/cameras' shape...)
-# is MARKER: Homecraft still sees the name, never the content. A write takes
-# only those keys from Homecraft's body and splices them into the live text
-# by lines: everything else (comments, the user's keys and secrets) stays
+# manages but that is the user's (the user's MQTT broker, an input with a
+# password...) is MARKER: Homecraft sees where it is, never the content. A
+# write takes only those keys (in a camera: its managed leaves, at any depth)
+# from Homecraft's body and splices them into the live text by lines:
+# everything else (comments, the user's keys, zones, masks and secrets) stays
 # byte for byte. Every decision reads YAML 1.2 (ruamel), as go2rtc and
 # Frigate do.
 MARKER = "__hfb_redacted__"
-_ABSENT = object()
 
 
 def _load12(text: str) -> object:
@@ -519,10 +565,6 @@ def _block(key: object, value: object, indent: int) -> list[str]:
     return [" " * indent + ln for ln in _dump({key: value}).splitlines(True)]
 
 
-def _camera_ok(name: object, cam: object) -> bool:
-    return _frigate_camera_refused(name, cam) is None
-
-
 def go2rtc_read(text: str) -> str | None:
     """GET /api/config for Homecraft: `webrtc` only, None when the config
     does not parse."""
@@ -545,8 +587,21 @@ def go2rtc_streams_read(text: str) -> str | None:
     return json.dumps({name: {} for name in data}) if isinstance(data, dict) else None
 
 
+def _projection(cam: object) -> dict:
+    """A camera for Homecraft: its managed leaves only, MARKER for one that
+    fails its check (a password in an input...); {} when it has none."""
+    out: dict = {}
+    for path, value in _split(cam)[0].items():
+        node = out
+        for key in path[:-1]:
+            node = node.setdefault(key, {})
+        node[path[-1]] = value if FRIGATE_CAMERA_LEAVES[path](value) else MARKER
+    return out
+
+
 def frigate_read(text: str) -> str | None:
-    """GET /api/config/raw for Homecraft: `mqtt` and `cameras` only."""
+    """GET /api/config/raw for Homecraft: `mqtt` and the cameras' managed
+    leaves only."""
     data = _live(text)
     if data is None:
         return None
@@ -554,7 +609,7 @@ def frigate_read(text: str) -> str | None:
     if "mqtt" in data:
         out["mqtt"] = data["mqtt"] if canonical(data["mqtt"]) == FRIGATE_MQTT_OFF else MARKER
     if isinstance(cams := data.get("cameras"), dict):
-        out["cameras"] = {n: c if _camera_ok(n, c) else MARKER for n, c in cams.items()}
+        out["cameras"] = {n: _projection(c) for n, c in cams.items()}
     try:
         return _fresh(out)
     except (TypeError, ValueError):  # a key JSON cannot take (a complex key)
@@ -652,6 +707,31 @@ class _Splice:
         if any(_BLOCK_SCALAR_RE.search(_COMMENT_RE.sub("", ln.rstrip())) for ln in lines):
             raise _Refused(_SHAPE)  # where a block scalar ends is not for lines to say
 
+    def under(self, span: list[int], indent: int) -> tuple[dict, int, str]:
+        """The block mapping that is the value of the key at `span` (a key at
+        `indent`): its entries, their indent, and what its key line says
+        (`""`, or for no entries also `{}`, `~`, `null`). Anything else on the
+        key line (a flow map, a scalar, an anchor) is refused."""
+        first, last = span
+        _, m = _key(self.lines[first], indent)
+        value = _COMMENT_RE.sub("", self.lines[first][m.end() :].strip()).strip()
+        if value not in _NULLS:
+            raise _Refused(_SHAPE)
+        inner = [i for i in range(first + 1, last + 1) if not _skip(self.lines[i])]
+        if inner and value:
+            raise _Refused(_SHAPE)
+        if not inner:
+            return {}, indent + 2, value
+        child = _indent(self.lines[inner[0]])
+        return _entries(self.lines, first + 1, last + 1, child), child, value
+
+    def head(self, at: int, indent: int, value: str) -> None:
+        """The key line at `at` saying `value` (" {}" or ""), its comment kept."""
+        _, m = _key(self.lines[at], indent)
+        rest = self.lines[at][m.end() :].strip()
+        comment = f" {m2[0].strip()}" if (m2 := _COMMENT_RE.search(rest)) else ""
+        self.edits.append((at, at + 1, [self.lines[at][: m.end()] + value + comment + "\n"]))
+
     def replace(self, span: list[int], new: list[str]) -> None:
         self.block(span)
         self.edits.append((span[0], span[1] + 1, new))
@@ -745,9 +825,69 @@ def go2rtc_write(body: bytes | None, current: str) -> tuple[str | None, str | No
     return _write(body, current, GO2RTC_KEYS, plan, check_go2rtc_config)
 
 
+def _same(new: object, live: object) -> bool:
+    """Homecraft's leaves `new` change nothing in `live` (MARKER keeps a leaf)."""
+    if isinstance(new, dict):
+        return all(
+            _same(v, live.get(k, _ABSENT) if isinstance(live, dict) else _ABSENT)
+            for k, v in new.items()
+        )
+    return new == MARKER or (live is not _ABSENT and canonical(new) == canonical(live))
+
+
+def _leaves_into(
+    sp: _Splice, span: list[int], indent: int, new: dict, live: object, expected: dict
+) -> None:
+    """Homecraft's leaves `new` (nested mappings) into the block mapping under
+    the key at `span`: a changed leaf's lines replaced, a missing key (with
+    the mappings on its way) added after the last entry at the entries'
+    indent. `live` is that mapping's data (None: empty), `expected` its copy
+    taking the same changes."""
+    entries, child, empty = sp.under(span, indent)
+    live = live if isinstance(live, dict) else {}
+    added: list[str] = []
+    for key, value in new.items():
+        if _same(value, live.get(key, _ABSENT)):
+            continue
+        if (key in entries) != (key in live):
+            raise _Refused(_SHAPE)  # a merge key: not for lines to change
+        if key not in live:
+            added += _block(key, value, child)
+            expected[key] = value
+        elif isinstance(value, dict):
+            if not (live[key] is None or isinstance(live[key], dict)):
+                raise _Refused(_SHAPE)
+            expected[key] = dict(live[key] or {})
+            _leaves_into(sp, entries[key], child, value, live[key], expected[key])
+        else:
+            sp.replace(entries[key], _block(key, value, child))
+            expected[key] = value
+    if added:
+        sp.block(span)  # a block scalar's end is not for lines to say
+        sp.insert(max((s[1] for s in entries.values()), default=span[0]) + 1, added)
+        if empty:  # `key: {}` / `~` gains its first entry
+            sp.head(span[0], indent, "")
+
+
+def _camera_written(name: object, cam: object, live: object) -> None:
+    """Homecraft's camera in its body: managed leaves only; MARKER only for a
+    leaf the live camera (`live`, _ABSENT when new) has and that fails its check."""
+    if name == MARKER:
+        raise _Refused(f"{MARKER} v cameras")
+    managed, rest = _split(cam)
+    if rest:
+        raise _Refused(_where(name, next(iter(rest))))
+    have = _split(live)[0] if live is not _ABSENT else {}
+    for p, v in managed.items():
+        if v == MARKER and (p not in have or FRIGATE_CAMERA_LEAVES[p](have[p])):
+            raise _Refused(f"{MARKER} bez původní hodnoty")
+
+
 def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | None]:
-    """POST /api/config/save: the live config with Homecraft's `mqtt` and
-    cameras (a user's camera is never removed), passing check_frigate_config."""
+    """POST /api/config/save: the live config with Homecraft's `mqtt` and its
+    cameras' managed leaves (#67): a camera it has is changed leaf by leaf, a
+    new one added whole, one it leaves out removed only when Homecraft's
+    (_homecraft_camera); passing check_frigate_config."""
 
     def plan(sp: _Splice, new: dict, live: dict, expected: dict) -> None:
         spans = _entries(sp.lines, 0, len(sp.lines), 0)
@@ -763,42 +903,45 @@ def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | N
             return
         if not isinstance(cams, dict):
             raise _Refused("klíč cameras")
+        have = live.get("cameras", {})
+        have = {} if have is None else have
+        if not isinstance(have, dict):
+            raise _Refused(_SHAPE)
+        for name, cam in cams.items():
+            _camera_written(name, cam, have.get(name, _ABSENT))
         if "cameras" not in live:
-            if MARKER in canonical(cams):
-                raise _Refused(f"{MARKER} bez původní hodnoty")
             if cams:
                 expected["cameras"] = cams
                 sp.insert(len(sp.lines), _block("cameras", cams, 0))
             return
-        have = live["cameras"] if live["cameras"] is not None else {}
-        if not isinstance(have, dict) or "cameras" not in spans:
+        if "cameras" not in spans:
             raise _Refused(_SHAPE)
-        first, last = spans["cameras"]
-        _, m = _key(sp.lines[first], 0)
-        rest = sp.lines[first][m.end() :].strip()
-        comment = m2[0].strip() if (m2 := _COMMENT_RE.search(rest)) else ""
-        value = _COMMENT_RE.sub("", rest).strip()
-        if value not in _NULLS:
-            raise _Refused(_SHAPE)  # cameras as a flow map
-        empty = value != ""  # `cameras: {}` or `~`
-        inner = [i for i in range(first + 1, last + 1) if not _skip(sp.lines[i])]
-        indent = _indent(sp.lines[inner[0]]) if inner else 2
-        children = _entries(sp.lines, first + 1, last + 1, indent) if inner else {}
-        if inner and empty:
-            raise _Refused(_SHAPE)
+        children, indent, value = sp.under(spans["cameras"], 0)
         exp = expected["cameras"] = dict(have)
-        at = max((s[1] for s in children.values()), default=first) + 1
         added: list[str] = []
         for name in [*have, *(n for n in cams if n not in have)]:
-            ok = lambda v, n=name: _camera_ok(n, v)  # noqa: E731
-            added += _managed(
-                sp, children, name, cams.get(name, _ABSENT), have, exp, indent, ok, ok
-            )
-        sp.insert(at, added)
+            cam = cams.get(name, _ABSENT)
+            if (name in children) != (name in have):
+                raise _Refused(_SHAPE)
+            if cam is _ABSENT:
+                if _homecraft_camera(have[name]):
+                    sp.replace(children[name], [])
+                    del exp[name]
+            elif name not in have:
+                added += _block(name, cam, indent)
+                exp[name] = cam
+            elif not _same(cam, have[name]):
+                if not (have[name] is None or isinstance(have[name], dict)):
+                    raise _Refused(_SHAPE)
+                exp[name] = dict(have[name] or {})
+                _leaves_into(sp, children[name], indent, cam, have[name], exp[name])
+        first, last = spans["cameras"]
+        sp.insert(max((s[1] for s in children.values()), default=first) + 1, added)
         if not exp and not children:  # nothing there, nothing added
             expected["cameras"] = live["cameras"]
-        elif bool(exp) == empty:  # `cameras: {}` / `~` gains a camera, or it loses its last one
-            head = sp.lines[first][: m.end()] + ("" if exp else " {}")
-            sp.edits.append((first, first + 1, [head + (f" {comment}" if comment else "") + "\n"]))
+        elif bool(exp) == bool(
+            value
+        ):  # `cameras: {}` / `~` gains a camera, or it loses its last one
+            sp.head(first, 0, "" if exp else " {}")
 
     return _write(body, current, frozenset({"mqtt", "cameras"}), plan, check_frigate_config)

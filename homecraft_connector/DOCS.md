@@ -544,35 +544,43 @@ verze integrace = nová verze doplňku.
   se odmítne.
 - **Frigate** (`POST /api/config/save` přepisuje celý config): doplněk si
   nejdřív přečte aktuální (`GET /api/config/raw`). Homecraft smí změnit jen
-  `mqtt`, a to jen na `enabled: false`, a přidat, změnit nebo odebrat kamery
-  v `cameras`. Přidaná nebo změněná kamera má přesně tvar z knihovny a jiný
-  klíč v žádné hloubce mít nesmí (argumenty ffmpeg, `hwaccel`, `genai`…):
-  `ffmpeg.inputs` (každý vstup jen restream z go2rtc
-  `rtsp://172.30.32.1:8554/<stream>`, bez jména a hesla, bez `exec:`, s rolemi
-  `record` / `detect`, aspoň jeden), `detect` (`enabled`, `width` 1–3840,
-  `height` 1–2160, `fps` 1–30), `objects.track` (seznam) a `record`
-  (`enabled`, `motion.days`, `alerts.retain.days`, `detections.retain.days`,
-  každé 1–90). Kamery uživatele, které
-  Homecraft nemění, a ostatní klíče (`detectors`, `go2rtc`…) musí zůstat
-  přesně jak jsou.
+  `mqtt`, a to jen na `enabled: false`, a v `cameras` přidat, změnit nebo
+  odebrat kamery. U kamery spravuje jen tyto listy (od 0.30.0, #67):
+  `ffmpeg.inputs` (1–2 vstupy, každý jen restream z go2rtc
+  `rtsp://172.30.32.1:8554/<stream>`, bez jména a hesla, bez `exec:`; role
+  `record` / `detect`, každá nejvýš jednou, `detect` vždy), `detect.enabled`,
+  `detect.width` 1–3840, `detect.height` 1–2160, `detect.fps` 1–30,
+  `objects.track` (1–20 jmen `[a-z_]+`), `record.enabled`,
+  `record.continuous.days` a `record.motion.days` 0–90,
+  `record.alerts.retain.days` a `record.detections.retain.days` 1–90.
+  Změněný list musí projít kontrolou, žádný list nesmí zmizet. Vše ostatní
+  v kameře (zóny, masky, `motion`, `ffmpeg.hwaccel_args`…) musí zůstat přesně
+  jak je; nová kamera má jen spravované listy a `ffmpeg.inputs`. Ostatní klíče
+  (`detectors`, `go2rtc`…) musí zůstat přesně jak jsou.
 - **Config go2rtc a Frigate jde do Homecraftu jen v tom, co Homecraft spravuje**
   (allowlist), nikdy celý: komentáře, klíče uživatele, zdroje streamů ani hesla
   z domu neodejdou. `GET /api/config` go2rtc vrátí nový YAML jen s `webrtc`;
   `GET /api/streams` jen jména streamů (bez zdrojů a URL kamer);
-  `GET /api/config/raw` Frigate jen `mqtt` a `cameras`. Hodnotu, která má tvar
-  z knihovny (`webrtc`, `mqtt: {enabled: false}`, kamera s restreamem z go2rtc),
-  pošle, jak je; jinou (kameru uživatele, jeho MQTT broker) nahradí značkou
-  `__hfb_redacted__`, Homecraft tak vidí jen jméno. Config, který nejde přečíst,
-  se nepošle vůbec.
+  `GET /api/config/raw` Frigate jen `mqtt` a u každé kamery jen její spravované
+  listy, které existují (kamera bez nich jako `{}`). Hodnotu, která má tvar
+  z knihovny (`webrtc`, `mqtt: {enabled: false}`, list kamery, který projde
+  kontrolou), pošle, jak je; jinou (MQTT broker uživatele, vstup s heslem
+  nebo cizí adresou) nahradí značkou `__hfb_redacted__`, jen ten list. Config,
+  který nejde přečíst, se nepošle vůbec.
   Zápis (`POST /api/config`, `POST /api/config/save`) vezme z těla Homecraftu
   jen tyto klíče (jiný klíč, kotvu, alias nebo tag odmítne) a v aktuálním
   souboru vymění jen jejich řádky; zbytek souboru (komentáře, klíče a hesla
   uživatele) zůstane bajt po bajtu. Výsledek musí dát přesně aktuální data se
   změnami Homecraftu, jinak se nezapíše; soubor, jehož řádky nejde bezpečně
-  rozdělit (např. `cameras` jako flow mapa), se odmítne. Značka ponechá hodnotu uživatele; značka jinde nebo tam, kde
-  hodnota uživatele není, se odmítne. Kameru, kterou Homecraft z těla vynechá,
-  doplněk smaže jen v tvaru z knihovny, kameru uživatele nikdy. Výsledek pak
-  projde kontrolami výše.
+  rozdělit (např. flow mapa na cestě k měněnému listu, block scalar v měněném
+  bloku, duplicitní klíč, kotva nebo merge klíč na cestě), se odmítne. U existující
+  kamery vymění jen řádky změněných listů; chybějící list (a mapy na cestě
+  k němu) vloží na konec bloku rodiče s odsazením sourozenců. List, který tělo
+  vynechá, zůstane. Značka u listu ponechá hodnotu uživatele; značka jinde nebo
+  tam, kde hodnota uživatele není, se odmítne. Kameru, kterou Homecraft z těla
+  vynechá, doplněk smaže celou (i se zónami a maskami) jen tehdy, když má
+  `ffmpeg.inputs` a všechny její spravované listy projdou kontrolou; kameru
+  s vlastním vstupem uživatele nikdy. Výsledek pak projde kontrolami výše.
 
 **Co doplněk o sobě posílá** (v úvodní zprávě `hello`, aby šla žádost
 o spárování poznat): veřejný klíč, název Home Assistantu (`location_name`,
