@@ -612,9 +612,13 @@ def _projection(cam: object) -> dict:
     return out
 
 
+_NAMES = "jméno kamery musí být text"
+
+
 def frigate_read(text: str) -> str | None:
     """GET /api/config/raw for Homecraft: `mqtt` and the cameras' managed
-    leaves only."""
+    leaves only. A camera name that is not a string is refused (OpError):
+    the JSON round trip would rename it, and an echo would change the file."""
     data = _live(text)
     if data is None:
         return None
@@ -622,6 +626,10 @@ def frigate_read(text: str) -> str | None:
     if "mqtt" in data:
         out["mqtt"] = data["mqtt"] if canonical(data["mqtt"]) == FRIGATE_MQTT_OFF else MARKER
     if isinstance(cams := data.get("cameras"), dict):
+        if not all(isinstance(n, str) for n in cams):
+            raise OpError(
+                "refused_content", f"Frigate: {_NAMES}"
+            )  # `1:` (an int) would come back `'1':`
         out["cameras"] = {n: _projection(c) for n, c in cams.items()}
     try:
         return _fresh(out)
@@ -749,26 +757,31 @@ class _Splice:
         self.block(span)
         self.edits.append((span[0], span[1] + 1, new))
 
-    def scalar_at(self, at: int) -> None:
-        """Refused when lines put at `at` would land inside a block scalar's
-        body or right after it (its end is not for lines to say); anywhere
-        else the final parse check covers a block scalar."""
+    def scalar_at(self, at: int, new: list[str]) -> None:
+        """Refused when `new` put at `at` would become part of a block scalar:
+        inside its body, or right after it at least as indented as its content
+        or after one that keeps its trailing lines (`|+`, an indentation
+        indicator: refused too). Anywhere else the final parse check covers it."""
         for i, line in enumerate(self.lines[:at]):
-            if _skip(line) or not _BLOCK_SCALAR_RE.search(_COMMENT_RE.sub("", line.rstrip())):
+            head = _COMMENT_RE.sub("", line.rstrip())
+            if _skip(line) or not (m := _BLOCK_SCALAR_RE.search(head)):
                 continue
-            end = i
+            end, content = i, None
             for j in range(i + 1, len(self.lines)):
                 if not self.lines[j].strip():
                     continue
                 if _indent(self.lines[j]) <= _indent(line):
                     break
-                end = j
-            if i < at <= end + 1:
+                end, content = j, content or _indent(self.lines[j])
+            if not i < at <= end + 1:
+                continue
+            odd = "+" in m[0] or any(c.isdigit() for c in m[0])
+            if at <= end or odd or _indent(new[0]) >= (content or _indent(line) + 1):
                 raise _Refused(_SHAPE)
 
     def insert(self, at: int, new: list[str]) -> None:
         if new:
-            self.scalar_at(at)
+            self.scalar_at(at, new)
         if new and at == len(self.lines) and self.lines and not self.lines[-1].endswith("\n"):
             self.lines[-1] += "\n"
         self.edits.append((at, at, new))
@@ -955,6 +968,8 @@ def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | N
         have = {} if have is None else have
         if not isinstance(have, dict):
             raise _Refused(_SHAPE)
+        if not all(isinstance(n, str) for n in [*cams, *have]):
+            raise _Refused(_NAMES)
         for name, cam in cams.items():
             _camera_written(name, cam, have.get(name, _ABSENT))
         if "cameras" not in live:
@@ -975,11 +990,11 @@ def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | N
                 managed, rest = _split(have[name])
                 if not _restream(managed):
                     continue  # the user's camera
-                if not rest:
+                if not rest and all(FRIGATE_CAMERA_LEAVES[p](v) for p, v in managed.items()):
                     sp.replace(children[name], [])
                     del exp[name]
                     continue
-                cam = {"enabled": False}  # the user's zones, masks... stay
+                cam = {"enabled": False}  # the user's zones, masks, values... stay
             if name not in have:
                 added += _block(name, cam, indent)
                 exp[name] = cam

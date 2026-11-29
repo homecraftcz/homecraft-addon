@@ -1278,9 +1278,9 @@ def test_frigate_echo_of_a_tuned_camera_is_byte_for_byte():
             lambda d: door(d)["detect"].update(fps=6),
         ),  # an anchor in the leaf it changes: the parse check refuses
         (
-            TUNED.replace("          days: 14\n", "          days: 14\n      x: |\n        a\n"),
+            TUNED.replace("          days: 14\n", "          days: 14\n      x: |+\n        a\n\n"),
             lambda d: door(d)["record"].update(continuous={"days": 1}),
-        ),  # right after a block scalar: where it ends is not for lines to say
+        ),  # right after a block scalar that keeps its trailing lines
         (
             TUNED.replace(
                 "      enabled: true\n      motion",
@@ -1322,4 +1322,63 @@ def test_frigate_write_fills_an_empty_mapping_on_the_way(empty):
             "    objects:\n", f"    objects:{' ' if empty else '  '}# later\n"
         ),
         None,
+    )
+
+
+GENAI = "    genai:\n      prompt: |\n        Who is at the door?\n\n        Be brief.\n"
+
+
+def test_frigate_write_inserts_after_a_block_scalar_it_cannot_extend():
+    # a new camera after a camera ending with a block scalar
+    current = TUNED.split("  garden:")[0] + GENAI  # door ends with genai.prompt
+    new = yaml.safe_load(CAMERA)["door"]
+    out, why = content.frigate_write(
+        homecraft(content.frigate_read(current), lambda d: d["cameras"].__setitem__("porch", new)),
+        current,
+    )
+    assert (out, why) == (current + "".join(content._block("porch", new, 2)), None)
+    # `enabled: false` into that camera, left out
+    out, why = content.frigate_write(b"cameras: {}\n", current)
+    assert (out, why) == (current + "    enabled: false\n", None)
+    # mqtt after a top-level block scalar at the end of the file
+    current = "cameras: {}\nnote: |\n  hi\n"
+    out, why = content.frigate_write(b"mqtt: {enabled: false}\n", current)
+    assert (out, why) == (current + "mqtt:\n  enabled: false\n", None)
+    # inside its body (a line only like a comment ends the entry): refused
+    tail = TUNED.split("  garden:")[0] + GENAI + "        # not a comment\n"
+    assert content.frigate_write(b"cameras: {}\n", tail) == (None, content._SHAPE)
+    # `|+` keeps its trailing lines: refused
+    assert content.frigate_write(b"mqtt: {enabled: false}\n", current.replace("|", "|+"))[0] is None
+    # as indented as its content: refused
+    sp = content._Splice("a: |\n  x\n")
+    with pytest.raises(content._Refused):
+        sp.insert(2, ["  b: 1\n"])
+
+
+def test_frigate_left_out_camera_with_a_users_value_is_disabled_not_removed():
+    bare = (
+        "cameras:\n  door:\n    ffmpeg:\n      inputs:\n"
+        "        - path: rtsp://172.30.32.1:8554/door\n          roles: [detect]\n"
+        "    detect:\n      fps: 60\n"
+    )  # nothing but managed leaves, fps the user's
+    assert content.frigate_write(b"cameras: {}\n", bare) == (bare + "    enabled: false\n", None)
+    ok = bare.replace("60", "5")
+    assert content.frigate_write(b"cameras: {}\n", ok) == ("cameras: {}\n", None)
+
+
+@pytest.mark.parametrize("name", ["1", "true", "1.5", "~", "[a]"])
+def test_a_camera_name_that_is_not_text_is_refused(name):
+    current = (
+        f"cameras:\n  {name}:\n    ffmpeg: {{inputs: [{{path: rtsp://h/s, roles: [detect]}}]}}\n"
+    )
+    with pytest.raises(content.OpError) as e:
+        content.frigate_read(current)
+    assert (e.value.code, e.value.message) == (
+        "refused_content",
+        "Frigate: jméno kamery musí být text",
+    )
+    assert content.frigate_write(b"cameras: {}\n", current) == (None, "jméno kamery musí být text")
+    assert content.frigate_write(f"cameras:\n  {name}: {{}}\n".encode(), "cameras: {}\n") == (
+        None,
+        "jméno kamery musí být text",
     )

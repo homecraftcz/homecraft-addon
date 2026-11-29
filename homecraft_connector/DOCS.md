@@ -575,18 +575,20 @@ verze integrace = nová verze doplňku.
   souboru vymění jen jejich řádky; zbytek souboru (komentáře, klíče a hesla
   uživatele) zůstane bajt po bajtu. Výsledek musí dát přesně aktuální data se
   změnami Homecraftu, jinak se nezapíše; soubor, jehož řádky nejde bezpečně
-  rozdělit (např. flow mapa na cestě k měněnému listu, vložení do block
-  scalaru nebo hned za něj, block scalar v měněném listu, duplicitní klíč,
-  kotva nebo merge klíč na cestě), se odmítne. U existující
+  rozdělit (např. flow mapa na cestě k měněnému listu, vložení, které by se
+  stalo součástí block scalaru, block scalar v měněném listu, duplicitní klíč,
+  kotva nebo merge klíč na cestě), se odmítne. Jméno kamery musí být text
+  (`1:` by se při čtení změnilo na `'1':`), jinak se čtení i zápis odmítne. U existující
   kamery vymění jen řádky změněných listů; chybějící list (a mapy na cestě
   k němu) vloží na konec bloku rodiče s odsazením sourozenců. List, který tělo
   vynechá, zůstane; null na cestě k listu se v těle odmítne. Značka jako celá
   hodnota listu ponechá hodnotu uživatele; značka jinde (v seznamu, ve jménu
   kamery, mimo list) nebo tam, kde hodnota uživatele není nebo kontrolou
   projde, se odmítne. Kameru, kterou Homecraft z těla vynechá, doplněk smaže
-  celou, jen když má vstupy z restreamu go2rtc a nic mimo spravované listy.
-  Má-li vstupy z restreamu a k tomu ladění uživatele (zóny, masky, `motion`,
-  `genai`…), dostane `enabled: false` a zbytek zůstane. Kameru s vlastním
+  celou, jen když má vstupy z restreamu go2rtc, nic mimo spravované listy
+  a všechny projdou kontrolou. Má-li vstupy z restreamu a k tomu ladění
+  uživatele (zóny, masky, `motion`, `genai`…, nebo hodnotu listu mimo
+  kontrolu, např. `detect.fps: 60`), dostane `enabled: false` a zbytek zůstane. Kameru s vlastním
   vstupem uživatele nechá beze změny. Výsledek pak projde kontrolami výše.
 
 **Co doplněk o sobě posílá** (v úvodní zprávě `hello`, aby šla žádost
