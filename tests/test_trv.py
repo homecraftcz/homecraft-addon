@@ -185,3 +185,117 @@ def test_sync_updates_sets_and_verifies(monkeypatch):
     assert by["climate.c_valve"]["config"] == "failed" and by["climate.c_valve"]["error"]
     assert calls.count("BluTrv.UpdateFirmware") == 1
     assert client._audit_target({"op": "trv.sync", "instance": "c1"}) == "Hlavice c1"
+
+
+def test_sync_valves_rejects_bad_lists():
+    async def scenario():
+        for bad in (
+            "climate.a",
+            [],
+            ["sensor.a"],
+            ["climate.A"],
+            [1],
+            ["climate.a", "climate.a"],
+            [f"climate.v{i}" for i in range(trv.MAX_VALVES + 1)],
+        ):
+            with pytest.raises(policy.OpError) as e:
+                await trv.start("v0", PROFILE, True, valves=bad)
+            assert e.value.code == "bad_request" and "valves" in e.value.message
+        with pytest.raises(policy.OpError) as e:
+            await trv.start("v0", PROFILE, True, apply=False, valves=["climate.a"])
+        assert e.value.code == "bad_request"
+
+    asyncio.run(scenario())
+    assert trv.status("v0") is None
+
+
+def test_sync_valves_waits_and_sets_only_those(monkeypatch):
+    """Only the listed valves get RPCs: `late` shows in the sensor on a later
+    read (the sensor itself is missing at first), `ghost` never does."""
+    calls = []  # (gateway, method, BluTrv id)
+    remote: dict = {}
+
+    async def rpc(request):
+        gw = request.match_info["gw"]
+        body = await request.json()
+        method, p = body["method"], body.get("params") or {}
+        calls.append((gw, method, p.get("id")))
+        result = None
+        if method == "Shelly.GetComponents":
+            comps = [
+                {"key": f"blutrv:{i}", "config": {"id": i, "addr": f"aa:aa:aa:aa:aa:0{i}"}}
+                for i in (1, 2, 3, 4)
+            ]
+            result = {"components": comps[p["offset"] :], "total": 4}
+        elif method == "BluTrv.Call":
+            r = remote.setdefault(p["id"], {"trv:0": {}, "sys": {"ui": {}}})
+            cfg = p["params"]["config"]
+            if p["method"] == "TRV.SetConfig":
+                cfg = dict(cfg)
+                flags = cfg.pop("flags")
+                r["trv:0"].update(cfg, flags=[f for f, on in flags.items() if on])
+            else:
+                r["sys"]["ui"].update(cfg["ui"])
+        elif method == "BluTrv.GetRemoteConfig":
+            result = {"config": remote.get(p["id"], {})}
+        return web.json_response({"id": 1, "result": result})
+
+    async def fake_sensor_missing(instance):
+        raise policy.OpError("not_found", instance)
+
+    async def scenario():
+        app = web.Application()
+        app.router.add_post("/{gw}/rpc", rpc)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        base = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        gw1 = {"name": "Brána 1", "url": f"{base}/gw1"}
+        gw2 = {"name": "Brána 2", "url": f"{base}/gw2"}
+        reads = []
+
+        async def fake_sensor(instance):
+            reads.append(instance)
+            if len(reads) == 1:
+                raise policy.OpError("not_found", instance)
+            first = {"climate.a_valve": "AA:AA:AA:AA:AA:01", "climate.b_valve": "aa:aa:aa:aa:aa:02"}
+            if len(reads) > 2:
+                first["climate.late_valve"] = "aa:aa:aa:aa:aa:03"
+            gateways = {
+                gw1["url"]: {**gw1, "valves": first},
+                gw2["url"]: {**gw2, "valves": {"climate.c_valve": "aa:aa:aa:aa:aa:04"}},
+            }
+            return {"attributes": {"gateways": gateways}}
+
+        monkeypatch.setattr(trv, "_gateways_sensor", fake_sensor)
+        monkeypatch.setattr(trv, "gateway_url", lambda u: u)
+        monkeypatch.setattr(trv, "POLL", 0.01)
+        monkeypatch.setattr(trv, "WAIT_VALVES", 0.2)
+        conn = client._Conn(None, None, lambda: None, None)
+        wanted = ["climate.b_valve", "climate.late_valve", "climate.ghost_valve"]
+        req = {"instance": "v1", "config": PROFILE, "update": False, "valves": wanted}
+        assert await client._dispatch("trv.sync", req, conn) == {"started": True, "gateways": 0}
+        with pytest.raises(policy.OpError) as busy:  # waiting is running
+            await trv.start("v1", PROFILE, False, valves=["climate.b_valve"])
+        assert busy.value.code == "busy"
+        while trv.status("v1")["running"]:
+            await asyncio.sleep(0.01)
+        # without `valves` a missing sensor is still not_found
+        monkeypatch.setattr(trv, "_gateways_sensor", fake_sensor_missing)
+        with pytest.raises(policy.OpError) as missing:
+            await trv.start("v1", PROFILE, False)
+        assert missing.value.code == "not_found"
+        await runner.cleanup()
+        return trv.status("v1"), len(reads)
+
+    job, reads = asyncio.run(scenario())
+    assert reads > 2 and not job["error"]
+    by = {v["entity_id"]: v for v in job["valves"]}
+    assert set(by) == {"climate.b_valve", "climate.late_valve", "climate.ghost_valve"}
+    assert by["climate.b_valve"]["config"] == by["climate.late_valve"]["config"] == "ok"
+    assert by["climate.b_valve"]["gateway"] == "Brána 1"
+    ghost = by["climate.ghost_valve"]
+    assert ghost["config"] == "failed" and ghost["gateway"] == "" and "Shelly BLU" in ghost["error"]
+    assert not [c for c in calls if c[0] == "gw2"]  # a gateway without listed valves
+    assert {c[2] for c in calls if c[1] == "BluTrv.Call"} == {2, 3}  # not a_valve (1)
