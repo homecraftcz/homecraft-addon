@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.29.0
+
+- new: **Topení › Domácnost** v panelu (#63, homecraftcz/homecraft#984):
+  majitel vyplní, kdo v domě žije, styl topení, poznámky pro poradce a u
+  hlavic min a max teplotu, **Neměnit** a poznámku (`household.get`,
+  `household.save`). Vidí odmítnuté návrhy a může odmítnutí zrušit
+  (`household.undecline`). Hodnoty kontroluje Homecraft, panel jen tvar
+  a velikost.
+- new: **Doporučení** ukazuje štítek **Návrhy od AI**, posun časů v rozvrhu
+  (`06:00–08:00 → 06:30–08:00`), náklad změny, která topení přidá,
+  a sekci **Co přinesly změny**. U každého nálezu je **Nechci** s nepovinným
+  důvodem (`heating.advice_decline`): nález zmizí, čísla ostatních ve
+  shrnutí zůstanou.
+
 ## 0.28.0
 
 - new: Frigate u karty kamer (homecraftcz/homecraft#968): Homecraft smí přidat

@@ -94,7 +94,7 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
 - **Topení**: vlevo okruhy z Homecraftu (počet hlavic, topí / útlum) a odkaz
   **Otevřít kartu topení** (pohled okruhu v HA podle atributu `url`
   `binary_sensor.heating_state_<okruh>`, jinak `/lovelace`). Vybraný okruh má
-  pět podzáložek:
+  šest podzáložek:
   - **Hlavice**: název, místnost (z ID entity `climate.<místnost>_valve`),
     teplota, cíl, fáze (rychlý start, doběh, doběh čerpadla, zavřeno, jinak
     topí / drží teplotu) a baterie;
@@ -122,6 +122,27 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
     Homecraftu (i AI shrnutí) vkládá jen jako text, nikdy jako HTML. V auditu
     je `heating.advise` a `heating.advice_apply` (okruh) a k Homecraftu jde
     jméno uživatele HA z ingressu (jen do historie Homecraftu).
+    Od 0.29.0 (homecraft-addon#63, homecraftcz/homecraft#984): u návrhů od AI
+    štítek **Návrhy od AI**, u změny rozvrhu i posun času (`06:00–08:00 →
+    06:30–08:00`), u změny, která topení přidá, **Náklad** („+x kWh týdně
+    navíc“). Každý nález má **Nechci**: dialog s nepovinným důvodem (nejvýš
+    200 znaků) pošle `heating.advice_decline` jen s ID nálezu. Odmítnutý
+    nález zmizí (a s ním nálezy stejného pravidla u stejné hlavice), čísla
+    ostatních `[n]` ve shrnutí zůstávají. Pod nálezy je **Co přinesly změny**:
+    dny s použitými změnami, co se změnilo a výsledek (nebo kdy bude);
+    bez sledování spotřeby v Homecraftu se sekce neukáže.
+  - **Domácnost** (pro celý dům, ne okruh): kdo tu žije (starší lidé, malé
+    děti, práce z domu), styl topení (Pohodlí / Vyváženě / Úspora), poznámky
+    pro poradce (nejvýš 1000 znaků) a u každé hlavice min a max °C, **Neměnit**
+    a poznámka. **Uložit** pošle `household.save`; hodnoty kontroluje
+    Homecraft, panel jen tvar a velikost (nejvýš 100 hlavic s nastavením,
+    32 KiB). Poradce hodnoty u hlavic nikdy nepřekročí. **Odmítnuté návrhy**
+    ukazují, co kdo odmítl a proč; **Zrušit** pošle `household.undecline`
+    a poradce návrh může nabídnout znovu. Po uložení nebo zrušení Homecraft
+    zahodí rozpracované analýzy, tlačítka u starých nálezů se vypnou.
+    Starší Homecraft: „Tahle verze Homecraftu profil domácnosti neumí.“
+    V auditu je `household.save`, `household.undecline` a
+    `heating.advice_decline` (okruh) s jménem uživatele HA jako u Použít.
 
   **Co mění majitel sám**: připomenutí okna a pravidlo Počasí. Jsou to
   helpery okruhu v HA (`input_number.heating_window_reminder_<okruh>`,

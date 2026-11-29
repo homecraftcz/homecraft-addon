@@ -5,7 +5,8 @@ with their LAN scan (#633), the features Homecraft installed (homecraftcz/homecr
 the live heating on Domů (#47, read only) and Topení (#48: read, plus the
 five helpers of a circuit the owner sets; #49: names and window valves saved
 through Homecraft's heating.save; #58: Doporučení, Homecraft's heating.advise
-and heating.advice_apply) and Vzdálený přístup (#50: Tailscale's state, a QR
+and heating.advice_apply; #63: Domácnost, Nechci, household.* and
+heating.advice_decline) and Vzdálený přístup (#50: Tailscale's state, a QR
 code of the house address, the owner's remote_access.request).
 
 Only the Supervisor's ingress proxy may talk to it (HA add-on docs: allow
@@ -20,6 +21,7 @@ can fetch the page and read the nonce; HA's own frontend can do far more
 anyway, so the nonce is against other origins and blind requests."""
 
 import asyncio
+import json
 import logging
 import secrets
 import time
@@ -47,7 +49,7 @@ from . import (
     state,
     system_log,
 )
-from .client import AskError, Client
+from .client import ASK_TIMEOUT, AskError, Client
 
 logger = logging.getLogger(__name__)
 
@@ -542,29 +544,38 @@ def _ask_error(e: AskError, op: str, target: str, texts: dict, fallback: str) ->
 async def _ask_homecraft(
     request: web.Request,
     op: str,
-    check: Callable[[web.Request, object], dict],
+    check: Callable[[web.Request, object], tuple[dict, str]],
     timeout: float,
     texts: dict,
     fallback: str,
 ) -> tuple[str, dict] | web.Response:
     """A panel request Homecraft carries out: the JSON body checked by `check`
-    (ValueError: 400), asked as `op`, audited under the circuit. (instance,
-    result) or the error response."""
+    into (payload, audit target) (ValueError: 400), asked as `op`, audited
+    under the target. (target, result) or the error response."""
     try:
         body = await request.json()
     except ValueError:
         raise web.HTTPBadRequest(text="expected JSON") from None
     try:
-        payload = check(request, body)
+        payload, target = check(request, body)
     except ValueError as e:
         return web.json_response({"ok": False, "error": f"Neplatný požadavek: {e}"}, status=400)
-    instance = payload["instance"]
     try:
         result = await request.app[CLIENT].ask(op, payload, timeout)
     except AskError as e:
-        return _ask_error(e, op, instance, texts, fallback)
-    audit.record(op, instance, True)
-    return instance, result if isinstance(result, dict) else {}
+        return _ask_error(e, op, target, texts, fallback)
+    audit.record(op, target, True)
+    return target, result if isinstance(result, dict) else {}
+
+
+def _by_instance(check: Callable[[web.Request, object], dict]) -> Callable:
+    """A circuit's check for _ask_homecraft: audited under its instance."""
+
+    def checked(request: web.Request, body: object) -> tuple[dict, str]:
+        payload = check(request, body)
+        return payload, payload["instance"]
+
+    return checked
 
 
 async def _heating_save(request: web.Request) -> web.Response:
@@ -575,7 +586,7 @@ async def _heating_save(request: web.Request) -> web.Response:
     done = await _ask_homecraft(
         request,
         "heating.save",
-        lambda _, body: _heating_payload(body),
+        _by_instance(lambda _, body: _heating_payload(body)),
         SAVE_TIMEOUT,
         SAVE_ERRORS,
         "Uložení se nepovedlo",
@@ -647,7 +658,7 @@ async def _heating_advise(request: web.Request) -> web.Response:
     done = await _ask_homecraft(
         request,
         "heating.advise",
-        _advise_payload,
+        _by_instance(_advise_payload),
         ADVISE_TIMEOUT,
         ADVISE_ERRORS,
         "Analýza se nepovedla",
@@ -663,7 +674,7 @@ async def _heating_advice_apply(request: web.Request) -> web.Response:
     done = await _ask_homecraft(
         request,
         "heating.advice_apply",
-        _apply_payload,
+        _by_instance(_apply_payload),
         SAVE_TIMEOUT,
         APPLY_ERRORS,
         "Použití se nepovedlo",
@@ -672,6 +683,142 @@ async def _heating_advice_apply(request: web.Request) -> web.Response:
         return done
     logger.info("Doporučení pro topení %s použito z panelu", done[0])
     return web.json_response({"ok": True})
+
+
+# Domácnost and Nechci (#63): household.get / household.save /
+# household.undecline and heating.advice_decline (homecraftcz/homecraft#984).
+# Homecraft validates the profile; the panel checks only shape and sizes.
+HOUSEHOLD = "household"  # the audit target of the profile requests
+HOUSEHOLD_MAX = 32 * 1024  # bytes of the profile's JSON
+NOTES_MAX = 1000
+ROOMS_MAX = 100
+FINDING_ID_MAX = 32
+REASON_MAX = 200
+HOUSEHOLD_ERRORS = {
+    "offline": "Homecraft není připojený, profil domácnosti teď nejde načíst ani uložit.",
+    "paused": "Homecraft je pozastavený, profil domácnosti teď nejde načíst ani uložit.",
+    "unknown": "Spojení se přerušilo, nevíme, jestli se změna uložila – načtěte profil znovu.",
+    "unknown_op": "Tahle verze Homecraftu profil domácnosti neumí.",
+    "not_paired": "Doplněk není spárovaný s Homecraftem.",
+    "busy": BUSY,
+}
+DECLINE_ERRORS = {
+    **HOUSEHOLD_ERRORS,
+    "offline": "Homecraft není připojený, návrh teď nejde odmítnout.",
+    "paused": "Homecraft je pozastavený, návrh teď nejde odmítnout.",
+    "unknown": "Spojení se přerušilo, nevíme, jestli se návrh odmítl – spusťte analýzu znovu.",
+    "stale": "Návrh vypršel, spusťte analýzu znovu.",
+}
+
+
+def _with_user(request: web.Request, payload: dict) -> dict:
+    if ha_user := _ha_user(request):
+        payload["ha_user"] = ha_user
+    return payload
+
+
+def _short_text(value: object, name: str, limit: int) -> str:
+    if not isinstance(value, str) or not 0 < len(value) <= limit:
+        raise ValueError(f"{name}: text of at most {limit} characters")
+    return value
+
+
+def _household_payload(request: web.Request, body: object) -> tuple[dict, str]:
+    """`{"household": {...}}`: an object of at most HOUSEHOLD_MAX bytes, notes
+    and rooms within their limits; `declined` is not sent (Homecraft ignores
+    it). ValueError."""
+    profile = body.get("household") if isinstance(body, dict) else None
+    if not isinstance(profile, dict):
+        raise ValueError("household: an object")
+    profile = {k: v for k, v in profile.items() if k != "declined"}
+    if len(json.dumps(profile, ensure_ascii=False).encode()) > HOUSEHOLD_MAX:
+        raise ValueError(f"household: at most {HOUSEHOLD_MAX // 1024} KiB")
+    notes = profile.get("notes", "")
+    if not isinstance(notes, str) or len(notes) > NOTES_MAX:
+        raise ValueError(f"notes: text of at most {NOTES_MAX} characters")
+    rooms = profile.get("rooms", {})
+    if not isinstance(rooms, dict) or len(rooms) > ROOMS_MAX:
+        raise ValueError(f"rooms: at most {ROOMS_MAX} valves")
+    return _with_user(request, {"household": profile}), HOUSEHOLD
+
+
+def _undecline_payload(request: web.Request, body: object) -> tuple[dict, str]:
+    """`{"declined_id"}` of at most FINDING_ID_MAX characters. ValueError."""
+    if not isinstance(body, dict):
+        raise ValueError("declined_id: missing")
+    declined_id = _short_text(body.get("declined_id"), "declined_id", FINDING_ID_MAX)
+    return _with_user(request, {"declined_id": declined_id}), HOUSEHOLD
+
+
+def _decline_payload(request: web.Request, body: object) -> dict:
+    """`{"instance", "finding_id", "reason"?}`: a reported circuit, a finding_id
+    and a reason within their limits. ValueError."""
+    payload = _advise_payload(request, body)
+    payload["finding_id"] = _short_text(body.get("finding_id"), "finding_id", FINDING_ID_MAX)
+    reason = body.get("reason", "")
+    if not isinstance(reason, str) or len(reason) > REASON_MAX:
+        raise ValueError(f"reason: text of at most {REASON_MAX} characters")
+    if reason.strip():
+        payload["reason"] = reason.strip()
+    return _with_user(request, payload)
+
+
+async def _household(request: web.Request) -> web.Response:
+    """Domácnost: the household profile and the valves, from Homecraft as is."""
+    try:
+        result = await request.app[CLIENT].ask("household.get", {})
+    except AskError as e:
+        return _ask_error(e, "household.get", HOUSEHOLD, HOUSEHOLD_ERRORS, "Načtení se nepovedlo")
+    return web.json_response({**(result if isinstance(result, dict) else {}), "ok": True})
+
+
+async def _household_save(request: web.Request) -> web.Response:
+    """Domácnost › Uložit: Homecraft validates and stores the profile."""
+    done = await _ask_homecraft(
+        request,
+        "household.save",
+        _household_payload,
+        ASK_TIMEOUT,
+        HOUSEHOLD_ERRORS,
+        "Uložení se nepovedlo",
+    )
+    if isinstance(done, web.Response):
+        return done
+    logger.info("Profil domácnosti uložen z panelu")
+    return web.json_response({**done[1], "ok": True})
+
+
+async def _household_undecline(request: web.Request) -> web.Response:
+    """Odmítnuté návrhy › Zrušit: the advisor may propose it again."""
+    done = await _ask_homecraft(
+        request,
+        "household.undecline",
+        _undecline_payload,
+        ASK_TIMEOUT,
+        HOUSEHOLD_ERRORS,
+        "Zrušení se nepovedlo",
+    )
+    if isinstance(done, web.Response):
+        return done
+    logger.info("Odmítnutí návrhu zrušeno z panelu")
+    return web.json_response({**done[1], "ok": True})
+
+
+async def _heating_advice_decline(request: web.Request) -> web.Response:
+    """Doporučení › Nechci: Homecraft stores the decline in the household
+    profile; nothing is written to HA."""
+    done = await _ask_homecraft(
+        request,
+        "heating.advice_decline",
+        _by_instance(_decline_payload),
+        ASK_TIMEOUT,
+        DECLINE_ERRORS,
+        "Odmítnutí se nepovedlo",
+    )
+    if isinstance(done, web.Response):
+        return done
+    logger.info("Doporučení pro topení %s odmítnuto z panelu", done[0])
+    return web.json_response({**done[1], "ok": True})
 
 
 async def _remote(request: web.Request) -> web.Response:
@@ -816,6 +963,10 @@ def make_app(client: Client, pairing_code: str, verification_code: str) -> web.A
     app.router.add_post("/api/heating/save", _heating_save)
     app.router.add_post("/api/heating/advise", _heating_advise)
     app.router.add_post("/api/heating/advice/apply", _heating_advice_apply)
+    app.router.add_post("/api/heating/advice/decline", _heating_advice_decline)
+    app.router.add_get("/api/household", _household)
+    app.router.add_post("/api/household", _household_save)
+    app.router.add_post("/api/household/undecline", _household_undecline)
     app.router.add_get("/api/remote", _remote)
     app.router.add_get("/api/remote/qr.svg", _remote_qr)
     app.router.add_post("/api/remote/request", _remote_request)
