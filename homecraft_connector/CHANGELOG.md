@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.0
+
+- new: `trv.sync` umí nastavit jen vybrané hlavice (`valves`), např. nově
+  přidané po Apply topení (homecraftcz/homecraft M65); ostatní hlavice okruhu
+  ani jejich brány nedostanou žádný příkaz. Na hlavice počká, než je senzor
+  bran okruhu ukáže (překresluje se jednou za minutu), nejdéle 3 minuty;
+  hlavice, která se neobjeví, skončí v `trv.status` jako chyba. Bez `valves`
+  a `trv.check` beze změny.
+
 ## 0.31.0
 
 - new: Topení v panelu umí přidat a odebrat hlavice, okenní čidla a

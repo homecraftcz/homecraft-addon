@@ -14,12 +14,17 @@ the gateway's web UI shows as a difference with both values); trv.sync is then
 the way back. A firmware update over BLE takes minutes, so both start a job and answer
 at once; trv.status reports its progress and the result per valve. One job per
 circuit; valves of one gateway one after another, gateways in parallel. Jobs
-live in memory: an add-on restart forgets them (Homecraft starts it again)."""
+live in memory: an add-on restart forgets them (Homecraft starts it again).
+
+trv.sync with `valves` sets only those valves (Homecraft after an Apply that
+added them). The sensor redraws once a minute, so such a job first waits, in the
+background, until it lists all of them (up to WAIT_VALVES)."""
 
 import asyncio
 import copy
 import ipaddress
 import logging
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -33,6 +38,9 @@ RPC_TIMEOUT = 70.0  # BluTrv.Call: "response may be delayed up to one minute"
 UPDATE_TIMEOUT = 15 * 60.0  # one valve's BLE firmware update
 VERIFY_TIMEOUT = 120.0  # until the gateway's copy of the valve's config shows the change
 POLL = 15.0
+WAIT_VALVES = 180.0  # trv.sync `valves`: until the sensor lists them (it redraws every minute)
+MAX_VALVES = 200
+VALVE = re.compile(rf"climate\.{house.SLUG.pattern}")
 
 # What Homecraft may set (Shelly BLU TRV API): Behavior = TRV.SetConfig, Interface
 # = Sys.SetConfig `ui`. Never enable, targets of the moment, schedules or names.
@@ -357,13 +365,23 @@ def _entry(eid: str, gw: dict, mac: str) -> dict:
     }
 
 
-async def _run(job: dict, gateways: dict, config: dict, update: bool, apply: bool) -> None:
+def _valves(gw: object) -> dict:
+    """{climate: BT mac} of one gateway of the sensor, {} if it is not that shape."""
+    valves = gw.get("valves") if isinstance(gw, dict) else None
+    return valves if isinstance(valves, dict) else {}
+
+
+async def _run(
+    job: dict, gateways: dict, config: dict, update: bool, apply: bool, only: set | None = None
+) -> None:
+    """The job over `gateways`; with `only` just those valves, and gateways without any skipped."""
     try:
         async with aiohttp.ClientSession() as http:
             work = []
             for gw in gateways.values():
-                if isinstance(gw, dict) and isinstance(gw.get("valves"), dict):
-                    valves = [_entry(e, gw, str(m).lower()) for e, m in gw["valves"].items()]
+                picked = {e: m for e, m in _valves(gw).items() if only is None or e in only}
+                if picked:
+                    valves = [_entry(e, gw, str(m).lower()) for e, m in picked.items()]
                     job["valves"] += valves
                     work.append(_gateway(http, gw, valves, config, update, apply))
             await asyncio.gather(*work)
@@ -377,9 +395,68 @@ async def _run(job: dict, gateways: dict, config: dict, update: bool, apply: boo
         logger.info("Hlavice %s sjednoceny: %d z %d", job["instance"], ok, len(job["valves"]))
 
 
-async def start(instance: str, config: object, update: object, apply: bool = True) -> dict:
+def _parse_valves(valves: object) -> list[str]:
+    ok = isinstance(valves, list) and 0 < len(valves) <= MAX_VALVES
+    if not ok or not all(isinstance(v, str) and VALVE.fullmatch(v) for v in valves):
+        raise ValueError(f"valves: 1–{MAX_VALVES} climate entity IDs")
+    if len(set(valves)) != len(valves):
+        raise ValueError("valves: listed twice")
+    return valves
+
+
+def _missing(eid: str) -> dict:
+    v = _entry(eid, {"name": "", "url": ""}, "")
+    v.update(config="failed", error="Hlavice není u brány Shelly BLU (senzor heating_gateways)")
+    return v
+
+
+async def _run_waiting(job: dict, instance: str, valves: list[str], config: dict, update: bool):
+    """trv.sync of only `valves`: waits until the circuit's sensor lists them
+    all, then sets them; other valves of their gateways are not touched. Until
+    WAIT_VALVES any HA error counts as "not yet": a new circuit has no sensor
+    before its first Apply, and HA may be reloading right after one."""
+    wanted = set(valves)
+    deadline = time.monotonic() + WAIT_VALVES
+    gateways: dict = {}
+    found: set = set()
+    try:
+        while True:
+            error = ""
+            try:
+                sensor = await _gateways_sensor(instance)
+                gateways = (sensor.get("attributes") or {}).get("gateways")
+                gateways = gateways if isinstance(gateways, dict) else {}
+            except policy.OpError as e:
+                if e.code == "bad_request":
+                    raise
+                error = e.code  # keep the last read gateways
+            found = wanted & {e for gw in gateways.values() for e in _valves(gw)}
+            if found == wanted or time.monotonic() > deadline:
+                break
+            await asyncio.sleep(POLL)
+        if error and found != wanted:
+            logger.warning("Hlavice %s: senzor bran nelze číst: %s", instance, error)
+            job["error"] = error
+        job["valves"] += [_missing(e) for e in valves if e not in found]
+        await _run(job, gateways, config, update, True, only=found)
+    except Exception as e:  # never a silent end, as in _run
+        logger.warning("Hlavice %s: čekání selhalo: %s", instance, type(e).__name__)
+        job["error"] = e.code if isinstance(e, policy.OpError) else type(e).__name__
+    finally:  # cancelled or failed before _run: trv.status must not run forever
+        if job["running"]:
+            job["error"] = job["error"] or "stopped"
+            job["running"] = False
+            job["finished_at"] = time.time()
+            if not job["valves"]:
+                job["valves"] = [_missing(e) for e in valves]
+
+
+async def start(
+    instance: str, config: object, update: object, apply: bool = True, valves: object = None
+) -> dict:
     """trv.sync (`apply`) or trv.check (only read and compare): checks, reads
-    the circuit's gateways from HA, starts the job.
+    the circuit's gateways from HA, starts the job. trv.sync with `valves`
+    reads the sensor in the job (_run_waiting) and answers at once.
     policy.OpError: bad_request (naming the field), busy, not_found, or HA's."""
     try:
         if not isinstance(instance, str) or not house.SLUG.fullmatch(instance):
@@ -387,6 +464,10 @@ async def start(instance: str, config: object, update: object, apply: bool = Tru
         if not isinstance(update, bool):
             raise ValueError("update: true or false")
         checked = parse_config(config, empty=not apply)
+        if valves is not None:
+            if not apply:
+                raise ValueError("valves: only for trv.sync")
+            valves = _parse_valves(valves)
     except ValueError as e:
         raise policy.OpError("bad_request", str(e)) from None
     if (_jobs.get(instance) or {}).get("running"):
@@ -403,6 +484,11 @@ async def start(instance: str, config: object, update: object, apply: bool = Tru
         "valves": [],
     }
     before, _jobs[instance] = _jobs.get(instance), job
+    if valves is not None:
+        task = asyncio.create_task(_run_waiting(job, instance, valves, checked, update))
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
+        return {"started": True, "gateways": 0}  # not known before the wait
     try:
         sensor = await _gateways_sensor(instance)
     except BaseException:
