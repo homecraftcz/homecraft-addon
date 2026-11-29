@@ -444,7 +444,15 @@ async def _heating_helper(request: web.Request) -> web.Response:
 
 
 NAME_MAX = 100  # Homecraft's limit for a circuit, valve or window name
-SAVE_FIELDS = {"instance", "title", "heading", "valve_names", "windows"}
+SAVE_FIELDS = {
+    "instance",
+    "title",
+    "heading",
+    "valve_names",
+    "windows",
+    "rooms",
+    *house.DEVICE_FIELDS,
+}
 
 
 def _save_name(value: object, what: str) -> str:
@@ -463,6 +471,10 @@ def _heating_payload(body: object) -> dict:
         raise ValueError("instance: not a reported circuit")
     valves = set(house._ids([v.get("entity_id") for v in house._items(circuit.get("valves"))]))
     windows = set(house._ids([w.get("key") for w in house._items(circuit.get("windows"))]))
+    # a window may close a valve added in the same save (device_changes checks the adds)
+    picked_valves = (valves | set(house._ids(body.get("valves_add")))) - set(
+        house._ids(body.get("valves_remove"))
+    )
     out: dict = {"instance": circuit["instance"]}
     # The circuit's name cannot be cleared (Homecraft would store it empty); the
     # panel sends `heading` only as the new name too, never to clear it.
@@ -490,14 +502,30 @@ def _heating_payload(body: object) -> dict:
             if "valves" in change:
                 picked = change["valves"]
                 if not isinstance(picked, list) or not all(
-                    isinstance(v, str) and v in valves for v in picked
+                    isinstance(v, str) and v in picked_valves for v in picked
                 ):
                     raise ValueError(f"windows.{key}.valves: valves of this circuit")
                 w["valves"] = list(dict.fromkeys(picked))
             out["windows"][key] = w
+    out.update(house.device_changes(body, circuit))
     if len(out) == 1:
         raise ValueError("nothing to save")
     return out
+
+
+async def _heating_candidates(request: web.Request) -> web.Response:
+    """Topení › přidat (homecraftcz/homecraft#1011): HA's valves, window sensors
+    and thermometers the circuit could take; read only. Homecraft checks the pick again."""
+    circuit = _circuit(request.query.get("circuit"))
+    if circuit is None:
+        return web.json_response({"ok": False, "error": "Okruh není v souhrnu"}, status=404)
+    try:
+        return web.json_response(await house.candidates(circuit, _circuits() or []))
+    except policy.OpError as e:
+        logger.warning("Kandidáti topení z HA nenačteni: %s %s", e.code, e.message)
+        return web.json_response(
+            {"ok": False, "error": f"Home Assistant neodpověděl ({e.code})"}, status=502
+        )
 
 
 # heating.save errors (homecraftcz/homecraft#946): these carry a Czech message for
@@ -964,6 +992,7 @@ def make_app(client: Client, pairing_code: str, verification_code: str) -> web.A
     app.router.add_get("/api/heating", _heating)
     app.router.add_post("/api/heating/helper", _heating_helper)
     app.router.add_post("/api/heating/save", _heating_save)
+    app.router.add_get("/api/heating/candidates", _heating_candidates)
     app.router.add_post("/api/heating/advise", _heating_advise)
     app.router.add_post("/api/heating/advice/apply", _heating_advice_apply)
     app.router.add_post("/api/heating/advice/decline", _heating_advice_decline)

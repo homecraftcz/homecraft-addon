@@ -624,3 +624,103 @@ def test_advice_errors(run_panel, agent, monkeypatch, path, code, message, statu
     audit.flush()
     [entry] = audit.recent()
     assert (entry["ok"], entry["code"], entry["target"]) == (False, code, C1)
+
+
+# Devices from the panel (homecraftcz/homecraft#1011): add / remove valves, windows, thermometers.
+ROOMS_CIRCUIT = {
+    **CIRCUITS_1[0],
+    "rooms": [
+        {"key": "bath_ht", "name": "Koupelna", "sensors": ["sensor.bath_ht_temperature"],
+         "valves": ["climate.bathroom_valve"]},
+    ],
+}  # fmt: skip
+
+
+def test_device_changes_pass_checked():
+    body = {
+        "valves_add": ["climate.hall_valve", "climate.hall_valve"],
+        "valves_remove": ["climate.bathroom_valve"],
+        "windows_add": [{"sensor": "binary_sensor.hall_window_sensor", "name": " Chodba ",
+                         "valves": ["climate.hall_valve"]}],
+        "windows_remove": ["w1"],
+        "rooms_add": [{"sensor": "sensor.hall_ht_temperature"}],
+        "rooms_remove": ["bath_ht"],
+        "rooms": {"bath_ht": {"name": "Koupelna dole", "valves": ["climate.hall_valve"]}},
+    }  # fmt: skip
+    assert house.device_changes(body, ROOMS_CIRCUIT) == {
+        "valves_add": ["climate.hall_valve"],
+        "valves_remove": ["climate.bathroom_valve"],
+        "windows_add": [{"sensor": "binary_sensor.hall_window_sensor", "name": "Chodba",
+                         "valves": ["climate.hall_valve"]}],
+        "windows_remove": ["w1"],
+        "rooms_add": [{"sensor": "sensor.hall_ht_temperature", "valves": []}],
+        "rooms_remove": ["bath_ht"],
+        "rooms": {"bath_ht": {"name": "Koupelna dole", "valves": ["climate.hall_valve"]}},
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"valves_add": ["switch.x"]},
+        {"valves_add": "climate.x"},
+        {"valves_remove": ["climate.other"]},
+        {"windows_remove": ["w9"]},
+        {"rooms_remove": ["nope"]},
+        {"windows_add": [{"sensor": "sensor.x_temperature"}]},
+        {"rooms_add": [{"sensor": "binary_sensor.x"}]},
+        {"windows_add": [{"sensor": "binary_sensor.x_window_sensor", "valves": ["climate.other"]}]},
+        {"windows_add": [{"sensor": "binary_sensor.front_door"}]},  # heating would never see it
+        {"rooms_add": [{"sensor": "sensor.x", "extra": 1}]},
+        {"rooms": {"bath_ht": {"valves": ["climate.gone"]}}},
+        {"rooms": {"nope": {"name": "X"}}},
+        {"valves_add": ["climate.X Y"]},
+    ],
+)
+def test_device_changes_refused(body):
+    with pytest.raises(ValueError):
+        house.device_changes(body, ROOMS_CIRCUIT)
+
+
+def test_candidates(monkeypatch):
+    states = [
+        _state("climate.bathroom_valve", "heat"),
+        _state("climate.hall_valve", "heat", friendly_name="Chodba"),
+        _state("climate.other_circuit_valve", "heat"),
+        _state("binary_sensor.hall_window_sensor", "off", device_class="window"),
+        _state("binary_sensor.front_door", "off", device_class="door"),
+        _state("binary_sensor.w2", "off", device_class="window"),  # the circuit's own
+        _state("sensor.hall_ht_temperature", "21.5", device_class="temperature"),
+        _state("sensor.heating_outdoor_temperature_x", "5", device_class="temperature"),
+        _state("sensor.bath_ht_temperature", "22", device_class="temperature"),  # own room
+    ]
+
+    async def ha_states(http):
+        return _by_id(states)
+
+    monkeypatch.setattr(house, "_states", ha_states)
+    other = {"instance": "c2", "valves": [{"entity_id": "climate.other_circuit_valve"}]}
+    got = asyncio.run(house.candidates(ROOMS_CIRCUIT, [ROOMS_CIRCUIT, other]))
+    assert [v["entity_id"] for v in got["valves"]] == ["climate.hall_valve"]
+    assert got["valves"][0]["name"] == "Chodba"
+    assert [(w["entity_id"], w["ok"]) for w in got["windows"]] == [
+        ("binary_sensor.front_door", False),
+        ("binary_sensor.hall_window_sensor", True),
+    ]
+    assert [r["entity_id"] for r in got["rooms"]] == ["sensor.hall_ht_temperature"]
+
+
+def test_detail_rooms():
+    states = [
+        *DETAIL_STATES,
+        _state("sensor.bath_ht_temperature", "22.4", device_class="temperature"),
+        _state(f"sensor.heating_rooms_{C1}", "1", rooms={
+            "climate.bathroom_valve": {"temperature": 22.4, "humidity": 61.0}}),
+    ]  # fmt: skip
+    [room] = house.detail(ROOMS_CIRCUIT, _by_id(states), {})["rooms"]
+    assert house.detail(CIRCUITS_1[0], _by_id(states), {})["rooms"] is None  # an older heating
+    assert room == {
+        "key": "bath_ht", "own_name": "Koupelna", "sensor": "sensor.bath_ht_temperature",
+        "temperature": 22.4, "humidity": 61.0, "valve_ids": ["climate.bathroom_valve"],
+        "valves": ["Koupelna"],
+    }  # fmt: skip

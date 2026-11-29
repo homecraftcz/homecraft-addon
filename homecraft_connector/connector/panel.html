@@ -137,6 +137,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .row .pill.grey { background: var(--hfb-card); }
 .row .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .row .acts { display: flex; margin-left: auto; }
+.row.gone { opacity: .6; }
+.addf { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--hfb-fill); }
 .ib { width: 36px; min-height: 36px; padding: 0; background: transparent; box-shadow: none; color: var(--hfb-text-2);
   border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .verification { font: 700 32px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 3px; overflow-wrap: anywhere; }
@@ -420,17 +422,26 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
       </div>
       <div id="heatMsg" class="msg"></div>
       <div id="circMsg" class="msg"></div>
-      <div class="rows" data-sub="valves" role="tabpanel" id="valveRows"></div>
+      <div class="stack sm" data-sub="valves" role="tabpanel">
+        <div class="rows" id="valveRows"></div>
+        <div id="valveAdd"></div>
+        <h3 class="t" id="roomTitle">Teploměry místností</h3>
+        <p class="help" id="roomEmpty">Okruh nemá žádný teploměr. Hlavice pak reguluje podle čidla u radiátoru.</p>
+        <div class="rows" id="roomRows"></div>
+        <div id="roomAdd"></div>
+        <p class="help">Nové zařízení musí být spárované v Home Assistantu (např. přes bránu Shelly BLU). Tady ho přidáte do okruhu a Homecraft ho po uložení nasadí.</p>
+      </div>
       <div class="stack sm" data-sub="windows" role="tabpanel">
         <div class="rows" id="windowRows"></div>
         <p class="help" id="windowEmpty">Okruh nemá žádné okenní čidlo.</p>
+        <div id="windowAdd"></div>
         <div class="field">
           <div class="fl"><label class="lbl" for="hWindowReminder">Připomenout otevřené okno po</label>
             <p class="help">0 = nikdy. Notifikace přijde do telefonů z kanálu Topení.</p></div>
           <input type="number" class="num" id="hWindowReminder" data-key="window_reminder" min="0" max="120" step="5" inputmode="numeric">
           <span class="unit">min</span>
         </div>
-        <p class="help">Čidla oken páruje technik. Tady jen určíte, které hlavice které okno zavře.</p>
+        <p class="help">Nové okenní čidlo musí být spárované v Home Assistantu. Tady ho přidáte do okruhu a určíte, které hlavice okno zavře.</p>
       </div>
       <div class="stack sm" data-sub="rule" role="tabpanel">
         <div class="alert" id="ruleNow" role="status"></div>
@@ -1415,7 +1426,7 @@ function renderCircuits() {
   $("heatEmpty").hidden = list.length > 0;
   $("heatEmptyText").textContent = house.error || HEAT_EMPTY;
   show("heatMsg", list.length && house.error ? house.error : "", true);
-  if (!list.some((c) => c.instance === circ)) { circ = list.length ? list[0].instance : null; circData = null; }
+  if (!list.some((c) => c.instance === circ)) { circ = list.length ? list[0].instance : null; circData = null; addOpen = addDraft = null; }
   $("circList").replaceChildren(...list.map((c) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -1431,7 +1442,7 @@ function renderCircuits() {
     body.append(line(c.name, "n"), line(n + plural(n, " hlavice", " hlavice", " hlavic") + " · "
       + (c.heating ? "topí " + heating : "útlum"), "m"));
     b.append(dot, body);
-    b.onclick = () => { circ = c.instance; circData = null; renderCircuits(); renderCircuit(); refreshCircuit(); };
+    b.onclick = () => { circ = c.instance; circData = null; addOpen = addDraft = null; renderCircuits(); renderCircuit(); refreshCircuit(); };
     return b;
   }));
 }
@@ -1482,6 +1493,10 @@ function valveRow(v) {
   body.append(line(v.name, "n"), m);
   row.append(dot, body);
   if (v.room) row.append(line(v.room, "pill grey"));
+  if (draftValue().remove.valves.includes(v.entity_id)) {
+    row.classList.add("gone");
+    body.append(line("Bude odebrána z okruhu (i z oken a teploměrů).", "m warn"));
+  }
   const open = editValve === v.entity_id;
   row.append(editButton("v:" + v.entity_id, (open ? "Zavřít úpravu " : "Upravit ") + v.name, open, () => {
     editValve = open ? null : v.entity_id;
@@ -1502,7 +1517,15 @@ function valveRow(v) {
     const help = document.createElement("p");
     help.className = "help";
     help.textContent = "Název se přepíše v celém Home Assistantu: na kartě topení, v notifikacích i v historii. Místnost mění technik.";
-    editor.append(names, help);
+    const gone = draftValue().remove.valves.includes(v.entity_id);
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "sf";
+    rm.dataset.fk = "vr:" + v.entity_id;
+    rm.disabled = saving_;
+    rm.textContent = gone ? "Ponechat v okruhu" : "Odebrat z okruhu";
+    rm.onclick = () => { toggle(draftOf().remove.valves, v.entity_id); renderCircuit(); };
+    editor.append(names, help, rm);
     row.append(editor);
   }
   return row;
@@ -1522,35 +1545,21 @@ function windowRow(w) {
     (value) => { (draftOf().windows[w.key] ??= {}).name = value; }, "wn")) : line(w.name || "Okno", "n"),
   line(w.open ? "otevřeno" + since : "zavřeno", "m"));
   // Without a key (an older Homecraft) the window cannot be saved: read only.
-  const picked = dw.valves ?? w.valve_ids;
-  if (w.key && circData.valves.length) {
-    const chips = document.createElement("div");
-    chips.className = "chips";
-    chips.setAttribute("role", "group");
-    chips.setAttribute("aria-label", "Hlavice, které okno " + (w.name || "") + " zavře");
-    chips.append(line("Zavře:", "cl"), ...circData.valves.map((v) => {
-      const on = picked.includes(v.entity_id);
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip";
-      b.textContent = v.name;
-      b.dataset.fk = "wc:" + w.key + ":" + v.entity_id;
-      b.setAttribute("aria-pressed", String(on));
-      b.disabled = saving_;
-      b.onclick = () => {
-        const d = draftOf().windows[w.key] ??= {};
-        // Only this circuit's valves: one the report still names but the circuit lost goes too.
-        d.valves = circData.valves.map((x) => x.entity_id)
-          .filter((id) => id === v.entity_id ? !on : picked.includes(id));
-        renderCircuit();
-      };
-      return b;
-    }));
-    body.append(chips);
+  const live = new Set(circValves().map((v) => v.entity_id));
+  const picked = (dw.valves ?? w.valve_ids).filter((id) => live.has(id) || !circData.valves.some((v) => v.entity_id === id));
+  const removed = w.key && draftValue().remove.windows.includes(w.key);
+  if (removed) {
+    row.classList.add("gone");
+    body.append(line("Bude odebráno z okruhu.", "m warn"));
+  } else if (w.key && circValves().length) {
+    // Only this circuit's valves: one the report still names but the circuit lost goes too.
+    body.append(valveChips("Zavře:", "Hlavice, které okno " + (w.name || "") + " zavře", picked,
+      (ids) => { (draftOf().windows[w.key] ??= {}).valves = ids; }, "wc:" + w.key));
   } else if (w.valves.length) body.append(line("Zavře: " + w.valves.join(", "), "m"));
-  if (!picked.length) body.append(line("Okno nezavírá žádnou hlavici – topí se i při otevřeném okně.", "m warn"));
+  if (!picked.some((id) => live.has(id)) && !removed) body.append(line("Okno nezavírá žádnou hlavici – topí se i při otevřeném okně.", "m warn"));
   row.append(body);
-  if (w.key) {
+  if (w.key) row.append(removeButton("windows", w.key, w.name || "okno"));
+  if (w.key && !removed) {
     row.append(editButton("w:" + w.key, (open ? "Zavřít úpravu " : "Přejmenovat ") + (w.name || "okno"), open, () => {
       editWindow = open ? null : w.key;
       renderCircuit();
@@ -1558,6 +1567,189 @@ function windowRow(w) {
   }
   if (open) row.classList.add("on");
   return row;
+}
+
+// --- Devices (homecraft#1011): add / remove valves, windows and room thermometers.
+// HA's candidates are read once per circuit when an add form opens.
+let cands = null;        // {circuit, valves, windows, rooms, error?} or null
+let candsLoading = null; // the circuit whose candidates are being read
+let addOpen = null;      // "valves" | "windows" | "rooms": the open add form
+let addDraft = null;     // {sensor, name, valves} of the open form
+
+const toggle = (list, x) => { const i = list.indexOf(x); if (i < 0) list.push(x); else list.splice(i, 1); };
+function candName(kind, id) {
+  const c = cands && cands.circuit === circ ? cands[kind].find((x) => x.entity_id === id) : null;
+  return c ? c.name : id;
+}
+async function loadCands() {
+  if ((cands && cands.circuit === circ && !cands.error) || candsLoading === circ) return;
+  const asked = candsLoading = circ;
+  let got;
+  try {
+    got = { circuit: asked, ...await call("GET", "api/heating/candidates?circuit=" + encodeURIComponent(asked)) };
+  } catch (e) {
+    // the form says so; opening it again tries again
+    got = { circuit: asked, valves: [], windows: [], rooms: [], error: "Zařízení z Home Assistantu se nepodařilo načíst: " + e.message };
+  }
+  if (candsLoading === asked) candsLoading = null;
+  if (asked === circ) cands = got;
+  renderCircuit();
+}
+
+function removeButton(kind, key, name) {
+  const gone = draftValue().remove[kind].includes(key);
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "sf";
+  b.dataset.fk = "rm:" + kind + ":" + key;
+  b.disabled = saving_;
+  b.textContent = gone ? "Ponechat" : "Odebrat";
+  b.setAttribute("aria-label", (gone ? "Ponechat " : "Odebrat ") + name);
+  b.onclick = () => { toggle(draftOf().remove[kind], key); renderCircuit(); };
+  return b;
+}
+
+// Valve chips of a window / room: `picked` ids, `onpick(ids)` with the new selection.
+function valveChips(label, aria, picked, onpick, fk) {
+  const chips = document.createElement("div");
+  chips.className = "chips";
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", aria);
+  chips.append(line(label, "cl"), ...circValves().map((v) => {
+    const on = picked.includes(v.entity_id);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.textContent = v.name;
+    b.dataset.fk = fk + ":" + v.entity_id;
+    b.setAttribute("aria-pressed", String(on));
+    b.disabled = saving_;
+    b.onclick = () => {
+      onpick(circValves().map((x) => x.entity_id).filter((id) => id === v.entity_id ? !on : picked.includes(id)));
+      renderCircuit();
+    };
+    return b;
+  }));
+  return chips;
+}
+
+function roomRow(rm) {
+  const row = document.createElement("div");
+  row.className = "row";
+  const body = document.createElement("div");
+  body.className = "grow";
+  const vals = [rm.temperature != null ? temp(rm.temperature) : "–"];
+  if (rm.humidity != null) vals.push(num(rm.humidity) + " % vlhkost");
+  body.append(line(rm.own_name || rm.key, "n"), line(vals.join(" · "), "m"));
+  const removed = draftValue().remove.rooms.includes(rm.key);
+  if (removed) {
+    row.classList.add("gone");
+    body.append(line("Bude odebrán z okruhu.", "m warn"));
+  } else {
+    const dr = draftValue().rooms[rm.key] || {};
+    const live = new Set(circValves().map((v) => v.entity_id));
+    const picked = (dr.valves ?? rm.valve_ids).filter((id) => live.has(id));
+    body.append(valveChips("Hlavice:", "Hlavice v místnosti " + (rm.own_name || rm.key), picked,
+      (ids) => { (draftOf().rooms[rm.key] ??= {}).valves = ids; }, "rc:" + rm.key));
+    if (!picked.length) body.append(line("Teploměr neobsluhuje žádnou hlavici.", "m warn"));
+  }
+  row.append(body, removeButton("rooms", rm.key, rm.own_name || "teploměr"));
+  return row;
+}
+
+// A device added in this draft, not saved yet: a row with Zrušit.
+function addedRow(kind, i, title, sub) {
+  const row = document.createElement("div");
+  row.className = "row";
+  const body = document.createElement("div");
+  body.className = "grow";
+  body.append(line(title, "n"), line(sub, "m"));
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "sf";
+  b.dataset.fk = "ad:" + kind + ":" + i;
+  b.disabled = saving_;
+  b.textContent = "Zrušit";
+  b.onclick = () => { draftOf().add[kind].splice(i, 1); renderCircuit(); };
+  row.append(line("nové", "pill info"), body, b);
+  return row;
+}
+
+const ADD = {
+  valves: { button: "+ Přidat hlavici", pick: "Hlavice z Home Assistantu", none: "Home Assistant nemá žádnou volnou hlavici." },
+  windows: { button: "+ Přidat okno", pick: "Okenní čidlo z Home Assistantu", none: "Home Assistant nemá žádné volné okenní čidlo." },
+  rooms: { button: "+ Přidat teploměr", pick: "Teploměr z Home Assistantu", none: "Home Assistant nemá žádný volný teploměr." },
+};
+
+function addForm(kind) {
+  const wrap = document.createElement("div");
+  const t = ADD[kind];
+  if (addOpen !== kind) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "sf";
+    b.dataset.fk = "add:" + kind;
+    b.disabled = saving_ || !circData;
+    b.textContent = t.button;
+    b.onclick = () => { addOpen = kind; addDraft = { sensor: "", name: "", valves: [] }; loadCands(); renderCircuit(); };
+    wrap.append(b);
+    return wrap;
+  }
+  const box = document.createElement("div");
+  box.className = "addf";
+  const dr = draftValue();
+  const taken = new Set([...circValves().map((v) => v.entity_id), ...dr.add.windows.map((a) => a.sensor),
+    ...dr.add.rooms.map((a) => a.sensor)]);
+  const list = cands && cands.circuit === circ ? cands[kind].filter((c) => !taken.has(c.entity_id)) : null;
+  const sel = document.createElement("select");
+  sel.dataset.fk = "as:" + kind;
+  sel.disabled = saving_ || !list || !list.length;
+  const failed = cands && cands.circuit === circ && cands.error;
+  sel.append(new Option(failed ? "Nepodařilo se načíst" : list ? (list.length ? "Vyberte…" : t.none) : "Načítám…", ""));
+  if (failed) sel.disabled = true;
+  for (const c of list || []) {
+    const o = new Option(c.name === c.entity_id ? c.entity_id : c.name + " (" + c.entity_id + ")", c.entity_id);
+    // a window sensor heating never sees (not binary_sensor.<room>_window_sensor): the technician renames it
+    if (kind === "windows" && !c.ok) { o.disabled = true; o.text += " – přejmenuje technik"; }
+    sel.append(o);
+  }
+  sel.value = addDraft.sensor;
+  sel.onchange = () => { addDraft.sensor = sel.value; renderCircuit(); };
+  box.append(field(t.pick, sel));
+  if (failed) box.append(line(cands.error + " Zavřete a otevřete formulář znovu.", "m warn"));
+  if (kind !== "valves") {
+    box.append(field(kind === "windows" ? "Název okna" : "Název místnosti",
+      textInput("an:" + kind, addDraft.name, "např. Kuchyň", (v) => { addDraft.name = v; })));
+    box.append(valveChips(kind === "windows" ? "Zavře:" : "Hlavice:", "Hlavice nového zařízení", addDraft.valves,
+      (ids) => { addDraft.valves = ids; }, "av:" + kind));
+  }
+  if (kind === "windows" && list && list.some((c) => !c.ok)) {
+    box.append(line("Čidlo, které nejde vybrat, se musí jmenovat binary_sensor.<místnost>_window_sensor, jinak ho topení nepozná. Přejmenuje ho technik.", "help"));
+  }
+  const btns = document.createElement("div");
+  btns.className = "btns";
+  const ok = document.createElement("button");
+  ok.type = "button";
+  ok.className = "primary";
+  ok.dataset.fk = "ao:" + kind;
+  ok.textContent = "Přidat";
+  ok.disabled = saving_ || !addDraft.sensor;
+  ok.onclick = () => {
+    const a = draftOf().add;
+    if (kind === "valves") a.valves.push(addDraft.sensor);
+    else a[kind].push({ sensor: addDraft.sensor, name: addDraft.name.trim(), valves: addDraft.valves });
+    addOpen = addDraft = null;
+    renderCircuit();
+  };
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "sf";
+  cancel.textContent = "Zavřít";
+  cancel.onclick = () => { addOpen = addDraft = null; renderCircuit(); };
+  btns.append(ok, cancel);
+  box.append(btns);
+  wrap.append(box);
+  return wrap;
 }
 
 // --- Topení editing (#49): names and window valves, saved together through Homecraft
@@ -1570,8 +1762,18 @@ let editWindow = null;  // the window whose name is being edited
 let saving_ = false;    // a heating.save runs
 const SAVE_NOTE = "Po uložení je Homecraft nasadí do Home Assistantu, trvá to asi minutu.";
 
-function draftValue() { return drafts[circ] || { valves: {}, windows: {} }; }
-function draftOf() { return drafts[circ] ??= { valves: {}, windows: {} }; }
+// Devices (homecraft#1011): add.{valves: [id], windows / rooms: [{sensor, name, valves}]},
+// remove.{valves / windows / rooms: [id or key]}, rooms: {key: {name?, valves?}} as windows.
+const emptyDraft = () => ({ valves: {}, windows: {}, rooms: {},
+  add: { valves: [], windows: [], rooms: [] }, remove: { valves: [], windows: [], rooms: [] } });
+function draftValue() { return drafts[circ] || emptyDraft(); }
+function draftOf() { return drafts[circ] ??= emptyDraft(); }
+// The circuit's valves as they will be: the loaded ones not removed, then the added ones.
+function circValves() {
+  const dr = draftValue();
+  return [...(circData ? circData.valves : []).filter((v) => !dr.remove.valves.includes(v.entity_id)),
+    ...dr.add.valves.map((id) => ({ entity_id: id, name: candName("valves", id), added: true }))];
+}
 const circName = (d) => d.heading || d.title;
 
 // [heating.save body, what changed] of the shown circuit, or null: the touched
@@ -1586,8 +1788,11 @@ function pendingSave() {
     if (circData.heading) body.heading = body.title;  // the card shows the heading first
     what.push("název okruhu");
   }
+  // valves as they will be: a window / room / new device never names a removed or cancelled one
+  const valid = new Set(circValves().map((v) => v.entity_id));
+  const only = (ids) => ids.filter((id) => valid.has(id));
   for (const v of circData.valves) {
-    if (!Object.hasOwn(dr.valves, v.entity_id)) continue;
+    if (!Object.hasOwn(dr.valves, v.entity_id) || !valid.has(v.entity_id)) continue;
     const n = dr.valves[v.entity_id].trim();
     if (n !== v.own_name) {
       (body.valve_names ??= {})[v.entity_id] = n;
@@ -1599,14 +1804,46 @@ function pendingSave() {
     if (!d) continue;
     const change = {};
     if (d.name !== undefined && d.name.trim() !== w.own_name) change.name = d.name.trim();
-    if (d.valves && (d.valves.length !== w.valve_ids.length || d.valves.some((id) => !w.valve_ids.includes(id)))) {
-      change.valves = d.valves;
+    const dv = d.valves && only(d.valves);
+    if (dv && (dv.length !== w.valve_ids.length || dv.some((id) => !w.valve_ids.includes(id)))) {
+      change.valves = dv;
     }
     if (Object.keys(change).length) {
       (body.windows ??= {})[w.key] = change;
       what.push("okno " + (change.name || w.name || w.key));
     }
   }
+  // devices (homecraft#1011); a window / room change of a removed valve is dropped by Homecraft
+  const add = dr.add || emptyDraft().add;
+  const rem = dr.remove || emptyDraft().remove;
+  if (add.valves.length) { body.valves_add = add.valves; what.push(...add.valves.map((id) => "nová hlavice " + candName("valves", id))); }
+  const nameOf = (list, id, key) => { const x = (list || []).find((y) => y[key] === id); return x ? x.name || x.own_name || id : id; };
+  if (rem.valves.length) {
+    body.valves_remove = rem.valves;
+    what.push(...rem.valves.map((id) => "odebrat hlavici " + nameOf(circData.valves, id, "entity_id")));
+  }
+  for (const [kind, added, word] of [["windows", "nové okno ", "okno "], ["rooms", "nový teploměr ", "teploměr "]]) {
+    if (add[kind].length) {
+      body[kind + "_add"] = add[kind].map((a) => ({ sensor: a.sensor, name: a.name, valves: only(a.valves) }));
+      what.push(...add[kind].map((a) => added + (a.name || candName(kind, a.sensor))));
+    }
+    if (rem[kind].length) {
+      body[kind + "_remove"] = rem[kind];
+      what.push(...rem[kind].map((k) => "odebrat " + word + nameOf(circData[kind], k, "key")));
+    }
+  }
+  for (const rm of circData.rooms || []) {
+    const d = (dr.rooms || {})[rm.key];
+    if (!d || rem.rooms.includes(rm.key)) continue;
+    const dv = d.valves && only(d.valves);
+    if (dv && (dv.length !== rm.valve_ids.length || dv.some((id) => !rm.valve_ids.includes(id)))) {
+      (body.rooms ??= {})[rm.key] = { valves: dv };
+      what.push("teploměr " + (rm.own_name || rm.key));
+    }
+  }
+  // a removed window is not also changed
+  for (const k of rem.windows) if (body.windows) delete body.windows[k];
+  if (body.windows && !Object.keys(body.windows).length) delete body.windows;
   return what.length ? [body, what] : null;
 }
 
@@ -1679,7 +1916,7 @@ $("circRename").onclick = () => {
 $("circName").oninput = () => { draftOf().name = $("circName").value; renderSave(); };
 $("saveDiscard").onclick = () => {
   delete drafts[circ];
-  editValve = editWindow = null;
+  editValve = editWindow = addOpen = addDraft = null;
   $("circNameField").hidden = true;
   show("saveMsg", "");
   renderCircuit();
@@ -1704,7 +1941,8 @@ $("saveBtn").onclick = async () => {
     delete drafts[asked];
     if (asked === circ) {
       if (fresh) circData = fresh;
-      editValve = editWindow = null;
+      editValve = editWindow = addOpen = addDraft = null;
+      cands = null;  // what was added is no candidate any more
       $("circNameField").hidden = true;
     }
     $("saveMsg").textContent = r.status === "noop" ? "Uloženo, v Home Assistantu už vše odpovídalo." : "Uloženo a nasazeno.";
@@ -1733,8 +1971,18 @@ function renderCircuit() {
   $("heatCardLink").href = d ? d.dashboard_url : "/lovelace";
   keepFocus(() => {
     $("valveRows").replaceChildren(...(d ? d.valves.map(valveRow) : []));
-    $("windowRows").replaceChildren(...(d ? d.windows.map(windowRow) : []));
+    const dr = draftValue();
+    $("valveRows").append(...dr.add.valves.map((id, i) => addedRow("valves", i, candName("valves", id), "bude přidána do okruhu")));
+    $("windowRows").replaceChildren(...(d ? d.windows.map(windowRow) : []),
+      ...dr.add.windows.map((a, i) => addedRow("windows", i, a.name || candName("windows", a.sensor), a.sensor)));
+    $("roomRows").replaceChildren(...(d ? (d.rooms || []).map(roomRow) : []),
+      ...dr.add.rooms.map((a, i) => addedRow("rooms", i, a.name || candName("rooms", a.sensor), a.sensor)));
+    for (const k of ["valves", "windows", "rooms"]) $(k.slice(0, -1) + "Add").replaceChildren(d && (k !== "rooms" || d.rooms != null) ? addForm(k) : "");
   });
+  // an older heating has no room thermometers (rooms null): no section
+  const rooms = d && d.rooms != null;
+  for (const id of ["roomTitle", "roomRows", "roomAdd"]) $(id).hidden = !rooms;
+  $("roomEmpty").hidden = !rooms || d.rooms.length + draftValue().add.rooms.length > 0;
   $("circRename").disabled = !d || saving_;
   $("circRename").setAttribute("aria-expanded", String(!$("circNameField").hidden));
   if (document.activeElement !== $("circName")) $("circName").value = d ? draftValue().name ?? circName(d) : "";
