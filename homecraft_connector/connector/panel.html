@@ -196,7 +196,8 @@ dialog input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--hfb
 .circ .m { font-size: 12px; color: var(--hfb-text-2); }
 .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--hfb-fill); border-radius: 12px; }
 .seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.seg.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.seg.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.seg.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .seg button { min-height: 36px; padding: 0 6px; background: transparent; box-shadow: none; color: var(--hfb-text-2); font-weight: 500; }
 .seg button[aria-selected="true"], .seg button[aria-pressed="true"] { background: var(--hfb-card); color: var(--hfb-text);
   font-weight: 600; box-shadow: var(--hfb-btn-raised-shadow); }
@@ -237,6 +238,13 @@ label.f input { font-size: 14px; }
 .row .sg { font-size: 13px; overflow-wrap: anywhere; }
 table.chg { width: auto; margin-top: 4px; }
 table.chg th, table.chg td { padding: 3px 14px 3px 0; border-bottom: 0; background: transparent; }
+/* Domácnost and Nechci (#63) */
+.occ { display: flex; gap: 8px 16px; flex-wrap: wrap; font-size: 14px; }
+.occ label { display: inline-flex; align-items: center; gap: 8px; }
+.occ input, #hhValves input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--hfb-accent); }
+#hhValves input.num { width: 72px; }
+#hhValves input.note { width: 100%; min-width: 160px; }
+dialog.small { width: min(440px, calc(100vw - 32px)); }
 /* Vzdálený přístup (#50) */
 .halves { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .g3 { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; }
@@ -274,7 +282,7 @@ table.chg th, table.chg td { padding: 3px 14px 3px 0; border-bottom: 0; backgrou
   .top .short { display: inline; }
   .tr { grid-template-columns: minmax(0, 1fr) auto; }
   .tr .when { grid-column: 1 / -1; }
-  .seg.five { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .seg.six { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 [hidden] { display: none !important; }
@@ -402,12 +410,13 @@ table.chg th, table.chg td { padding: 3px 14px 3px 0; border-bottom: 0; backgrou
           <p class="help">Název se přepíše v celém Home Assistantu: na kartě topení, v notifikacích i v historii.</p></div>
         <input id="circName" maxlength="100" autocomplete="off" data-fk="circName">
       </div>
-      <div class="seg five" role="tablist" aria-label="Nastavení okruhu" id="subTabs">
+      <div class="seg six" role="tablist" aria-label="Nastavení okruhu" id="subTabs">
         <button type="button" role="tab" data-sub="valves">Hlavice</button>
         <button type="button" role="tab" data-sub="windows">Okna</button>
         <button type="button" role="tab" data-sub="rule">Kdy topit</button>
         <button type="button" role="tab" data-sub="boiler">Kotel</button>
         <button type="button" role="tab" data-sub="advice">Doporučení</button>
+        <button type="button" role="tab" data-sub="household">Domácnost</button>
       </div>
       <div id="heatMsg" class="msg"></div>
       <div id="circMsg" class="msg"></div>
@@ -456,6 +465,30 @@ table.chg th, table.chg td { padding: 3px 14px 3px 0; border-bottom: 0; backgrou
         <div class="btns"><button type="button" class="primary" id="adviseBtn" disabled>Analyzovat</button></div>
         <div id="adviceMsg" class="msg" role="status"></div>
         <div class="stack sm" id="adviceOut"></div>
+      </div>
+      <div class="stack sm" data-sub="household" role="tabpanel">
+        <p class="help">Podle toho vám poradce navrhuje změny. Hodnoty u hlavic nikdy nepřekročí.</p>
+        <div id="hhMsg" class="msg" role="status"></div>
+        <div class="btns" hidden><button type="button" class="sf" id="hhRetry">Zkusit znovu</button></div>
+        <div class="stack sm" id="hhForm" hidden>
+          <h3 class="h">Kdo tu žije</h3>
+          <div class="occ" id="hhOccupants"></div>
+          <h3 class="h" id="hhStyleH">Styl topení</h3>
+          <div class="seg three" role="group" aria-labelledby="hhStyleH" id="hhStyle"></div>
+          <label class="f" for="hhNotes">Poznámky pro poradce
+            <textarea id="hhNotes" rows="3" maxlength="1000"></textarea></label>
+          <div class="help" id="hhNotesCount" aria-live="polite"></div>
+          <h3 class="h">Hlavice</h3>
+          <div class="scroll"><table id="hhValves">
+            <thead><tr><th>Hlavice</th><th>Okruh</th><th>Min °C</th><th>Max °C</th><th>Neměnit</th><th>Poznámka</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <p class="help" id="hhValvesEmpty">Homecraft nehlásí žádné hlavice.</p>
+          <div class="btns"><button type="button" class="primary" id="hhSave">Uložit</button></div>
+          <h3 class="h">Odmítnuté návrhy</h3>
+          <div class="rows" id="hhDeclined"></div>
+          <p class="help" id="hhDeclinedEmpty">Žádné. Návrh odmítnete v Doporučení tlačítkem Nechci.</p>
+        </div>
       </div>
       <div id="helperMsg" class="msg" role="status"></div>
       <div id="saveMsg" class="msg" role="status"></div>
@@ -581,6 +614,22 @@ table.chg th, table.chg td { padding: 3px 14px 3px 0; border-bottom: 0; backgrou
     </form>
     <div id="netFormMsg" class="msg"></div>
   </section>
+
+  <dialog id="declineDlg" class="small" aria-labelledby="declineH">
+    <div class="hd">
+      <h2 class="t grow" id="declineH">Nechci tento návrh</h2>
+      <button type="button" class="sf" id="declineClose" aria-label="Zavřít">×</button>
+    </div>
+    <div class="help" id="declineWhat"></div>
+    <label class="f" for="declineReason">Důvod (nepovinné)
+      <input id="declineReason" maxlength="200" autocomplete="off"></label>
+    <div class="help">Poradce tenhle návrh už nenabídne. Zrušit to jde v Domácnosti.</div>
+    <div id="declineMsg" class="msg" role="status"></div>
+    <div class="btns" style="justify-content:flex-end">
+      <button type="button" class="sf" id="declineCancel">Zpět</button>
+      <button type="button" class="primary" id="declineOk">Nechci</button>
+    </div>
+  </dialog>
 
   <dialog id="netImport" aria-labelledby="netImportTitle">
     <div class="hd">
@@ -937,6 +986,10 @@ const AUDIT_TEXT = {
   "heating.save": ["Majitel uložil názvy a okna topení v panelu", true],
   "heating.advise": ["Majitel nechal analyzovat topení v panelu", true],
   "heating.advice_apply": ["Majitel použil doporučení k topení v panelu", true],
+  "heating.advice_decline": ["Majitel odmítl doporučení k topení v panelu", true],
+  "household.get": ["Panel načetl profil domácnosti", false],
+  "household.save": ["Majitel uložil profil domácnosti v panelu", false],
+  "household.undecline": ["Majitel zrušil odmítnutí návrhu v panelu", false],
   "remote_access.request": ["Majitel požádal o vzdálený přístup", false],
   "updates.set": ["Poslal seznam aktualizací", false],
   "errors.report": ["Dostal chybová hlášení", true],
@@ -1722,6 +1775,7 @@ function renderCircuit() {
   $("bOverrun").textContent = boiler.overrun != null ? num(boiler.overrun) + " min" : "–";
   renderBoilerSource();
   renderAdvice();
+  if (subTab === "household" && !hh.busy && !hh.failed && (!hh.loaded || hh.declinedStale)) loadHousehold(hh.loaded);
 }
 
 // The heat source the technician set in Homecraft, from the features report
@@ -1795,28 +1849,41 @@ function findingRow(f, i, a) {
   body.append(mk("div", "m", [f.subject_name, t.period].filter(Boolean).join(" · ")));
   if (t.evidence) body.append(mk("div", "m", t.evidence));
   if (t.suggestion) body.append(mk("div", "sg", t.suggestion));
-  if (Array.isArray(t.impact) && t.impact.length) body.append(mk("div", "m", "Odhad úspory: " + t.impact.join(", ")));
+  // impact.cost: the change adds (a raise, a longer comfort slot); the texts say how much
+  const cost = !!(f.impact && f.impact.cost);
+  if (Array.isArray(t.impact) && t.impact.length) body.append(mk("div", "m" + (cost ? " warn" : ""), (cost ? "Náklad: " : "Odhad úspory: ") + t.impact.join(", ")));
   const temps = f.change_id && f.change && Array.isArray(f.change.temperatures) ? f.change.temperatures : [];
   if (temps.length) {
     const table = mk("table", "chg");
     const head = mk("tr");
     head.append(mk("th", "", "Rozvrh"), mk("th", "", "Čas"), mk("th", "", "Teplota"));
     table.append(head);
-    for (const [schedule, start, stop, from, to] of temps) {
+    // [schedule, start, stop, old, new] or, when the slot's times change, [..., new_start, new_stop]
+    for (const [schedule, start, stop, from, to, newStart, newStop] of temps) {
       const tr = mk("tr");
-      tr.append(mk("td", "", schedule), mk("td", "", slotTime(start, stop)), mk("td", "", temp(from) + " → " + temp(to)));
+      const time = slotTime(start, stop) + (newStart !== undefined ? " → " + slotTime(newStart, newStop) : "");
+      tr.append(mk("td", "", schedule), mk("td", "", time), mk("td", "", from === to ? temp(from) : temp(from) + " → " + temp(to)));
       table.append(tr);
     }
     body.append(table);
   }
   row.append(body);
+  const btns = mk("div", "btns");
+  if (f.finding_id) {
+    const b = mk("button", "sf", "Nechci");
+    b.type = "button";
+    b.disabled = !!a.busy || !!a.stale;
+    b.onclick = () => openDecline(circ, f);
+    btns.append(b);
+  }
   if (f.change_id) {
     const b = mk("button", "primary", "Použít");
     b.type = "button";
     b.disabled = !!a.busy || !!a.stale;
     b.onclick = () => applyAdvice(circ, f.change_id, b);
-    row.append(b);
+    btns.append(b);
   }
+  if (btns.children.length) row.append(btns);
   return row;
 }
 
@@ -1832,6 +1899,11 @@ function renderAdvice(force) {
   const d = a.data;
   const out = [];
   if (d) {
+    if (d.mode === "ai") {
+      const tag = mk("div", "btns");
+      tag.append(mk("span", "pill info", "Návrhy od AI"));
+      out.push(tag);
+    }
     const r = d.range || {};
     if (r.start && r.end) out.push(mk("p", "help", "Analyzované období: " + fmtDate(Date.parse(r.start) / 1000) + " – " + fmtDate(Date.parse(r.end) / 1000)));
     if (typeof d.summary === "string" && d.summary.trim()) {
@@ -1840,11 +1912,14 @@ function renderAdvice(force) {
       out.push(box);
     }
     const findings = Array.isArray(d.findings) ? d.findings : [];
-    if (findings.length) {
+    // A declined finding stays in its place (declined: true): hidden, the others keep their [n].
+    const shown = findings.map((f, i) => f.declined ? null : findingRow(f, i, a)).filter(Boolean);
+    if (shown.length) {
       const rows = mk("div", "rows");
-      rows.append(...findings.map((f, i) => findingRow(f, i, a)));
+      rows.append(...shown);
       out.push(rows);
-    } else out.push(mk("div", "alert ok", "Homecraft nenašel nic, co by šlo u topení zlepšit."));
+    } else if (findings.length) out.push(mk("p", "help", "Ostatní návrhy jste odmítli."));
+    else out.push(mk("div", "alert ok", "Homecraft nenašel nic, co by šlo u topení zlepšit."));
     const skipped = Array.isArray(d.skipped) ? d.skipped : [];
     if (skipped.length) {
       const det = mk("details", "adv");
@@ -1860,8 +1935,42 @@ function renderAdvice(force) {
       det.append(rows);
       out.push(det);
     }
+    if (Array.isArray(d.effects)) out.push(effectsBox(d));
   }
   $("adviceOut").replaceChildren(...out);
+}
+
+// "2026-11-20" as 20. 11. 2026, no time zone shift.
+const isoDay = (s) => { const [y, m, day] = String(s).split("-"); return day ? +day + ". " + +m + ". " + y : String(s); };
+
+// Co přinesly změny (homecraft#983): each day with applied changes, its items and result text.
+function effectsBox(d) {
+  const box = mk("div", "stack sm");
+  box.append(mk("h3", "h", "Co přinesly změny"));
+  if (!d.effects.length) {
+    box.append(mk("p", "help", "Zatím žádné použité změny."));
+    return box;
+  }
+  const rows = mk("div", "rows");
+  for (const e of d.effects) {
+    if (!e || typeof e !== "object") continue;
+    const row = mk("div", "row");
+    const g = mk("div", "grow");
+    g.append(mk("div", "n", isoDay(e.date)));
+    const items = Array.isArray(e.items) ? e.items.map(String) : [];
+    if (e.more) items.push("a " + e.more + " dalších");
+    if (items.length) {
+      const ul = mk("ul", "m");
+      ul.append(...items.map((i) => mk("li", "", i)));
+      g.append(ul);
+    }
+    if (e.text) g.append(mk("div", "sg", e.text));
+    row.append(g);
+    rows.append(row);
+  }
+  box.append(rows);
+  if (d.more_days) box.append(mk("p", "help", "A ještě " + d.more_days + " starších dní se změnami."));
+  return box;
 }
 
 async function analyse(instance, note) {
@@ -1916,6 +2025,251 @@ async function applyAdvice(instance, changeId, b) {
 }
 
 $("adviseBtn").onclick = () => { if (circ) analyse(circ); };
+
+// --- Nechci (#63): heating.advice_decline through Homecraft.
+let declining = null;  // [instance, finding] the dialog is for
+let declineBusy = false;  // the dialog stays open (and bound to `declining`) while its request runs
+function openDecline(instance, f) {
+  disarmApply();
+  declining = [instance, f];
+  $("declineWhat").textContent = [f.texts && f.texts.title, f.subject_name].filter(Boolean).join(" · ");
+  $("declineReason").value = "";
+  show("declineMsg", "");
+  $("declineOk").disabled = false;
+  $("declineDlg").showModal();
+}
+function setDeclineBusy(busy) {
+  declineBusy = busy;
+  for (const id of ["declineOk", "declineCancel", "declineClose", "declineReason"]) $(id).disabled = busy;
+}
+$("declineClose").onclick = $("declineCancel").onclick = () => { if (!declineBusy) $("declineDlg").close(); };
+$("declineDlg").oncancel = (e) => { if (declineBusy) e.preventDefault(); };  // Esc
+$("declineOk").onclick = async () => {
+  const [instance, f] = declining;
+  const reason = $("declineReason").value.trim();
+  setDeclineBusy(true);
+  show("declineMsg", "Odmítám…");
+  try {
+    await call("POST", "api/heating/advice/decline", { instance, finding_id: f.finding_id, ...(reason ? { reason } : {}) });
+  } catch (e) {
+    setDeclineBusy(false);
+    show("declineMsg", e.message, true);
+    if (e.code === "stale") {
+      $("declineOk").disabled = true;
+      advice[instance].stale = true;
+      if (instance === circ) renderAdvice(true);
+    }
+    return;
+  }
+  setDeclineBusy(false);
+  $("declineDlg").close();
+  hh.declinedStale = true;  // Domácnost refreshes its declined list
+  // Homecraft's kept analysis has the declined findings marked: shown again, no new HA read or AI call.
+  await analyse(instance, "Návrh je odmítnutý. Zrušit to jde v Domácnosti. ");
+};
+
+// --- Domácnost (#63): household.get / household.save / household.undecline through Homecraft.
+// The form is built from Homecraft's profile on the first load and on save only, so
+// typing is never overwritten; other changes refresh just the declined list.
+const OCCUPANTS = [["elderly", "Starší lidé"], ["small_children", "Malé děti"], ["home_office", "Práce z domu"]];
+const STYLES = [["comfort", "Pohodlí"], ["balanced", "Vyváženě"], ["saving", "Úspora"]];
+const BY = { owner: "majitel", technician: "technik" };
+// failed: the last load failed, no automatic retry until Zkusit znovu
+const hh = { data: null, loaded: false, busy: false, failed: false, declinedStale: false, style: "balanced" };
+
+// Homecraft drops its kept analyses when the profile changes: their buttons go off.
+function adviceOutdated() {
+  for (const a of Object.values(advice)) if (a.data) a.stale = true;
+  renderAdvice(true);
+}
+
+// The whole form on the first load, else (onlyDeclined) just the declined list.
+async function loadHousehold(onlyDeclined) {
+  hh.busy = true;
+  hh.declinedStale = false;
+  $("hhRetry").parentElement.hidden = true;
+  if (!onlyDeclined) show("hhMsg", "Načítám…");
+  try {
+    const r = await call("GET", "api/household");
+    hh.failed = false;
+    if (onlyDeclined && hh.data) hh.data.household.declined = (r.household || {}).declined || [];
+    else {
+      hh.data = r;
+      hh.loaded = true;
+      show("hhMsg", "");
+      renderHousehold();
+    }
+  } catch (e) {
+    hh.failed = true;
+    show("hhMsg", e.message, true);
+    $("hhRetry").parentElement.hidden = false;
+  } finally {
+    hh.busy = false;
+    if (hh.data) renderDeclined();
+  }
+}
+$("hhRetry").onclick = () => loadHousehold(hh.loaded);
+
+function numInput(value, label) {
+  const i = mk("input", "num");
+  Object.assign(i, { type: "number", min: 5, max: 25, step: 0.5, inputMode: "decimal" });
+  i.value = value == null ? "" : String(value);
+  i.setAttribute("aria-label", label);
+  return i;
+}
+
+function renderHousehold() {
+  const p = (hh.data && hh.data.household) || {};
+  const occ = p.occupants || {};
+  $("hhOccupants").replaceChildren(...OCCUPANTS.map(([k, label]) => {
+    const l = mk("label");
+    const c = mk("input");
+    Object.assign(c, { type: "checkbox", checked: occ[k] === true });
+    c.dataset.occ = k;
+    l.append(c, document.createTextNode(label));
+    return l;
+  }));
+  hh.style = p.style || "balanced";
+  $("hhStyle").replaceChildren(...STYLES.map(([k, label]) => {
+    const b = mk("button", "", label);
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(k === hh.style));
+    b.onclick = () => {
+      hh.style = k;
+      for (const x of $("hhStyle").children) x.setAttribute("aria-pressed", String(x === b));
+    };
+    return b;
+  }));
+  $("hhNotes").value = typeof p.notes === "string" ? p.notes : "";
+  countNotes();
+  const rooms = p.rooms && typeof p.rooms === "object" ? p.rooms : {};
+  const valves = Array.isArray(hh.data && hh.data.valves) ? hh.data.valves : [];
+  $("hhValves").tBodies[0].replaceChildren(...valves.filter((v) => v && typeof v.id === "string").map((v) => {
+    const r = rooms[v.id] || {};
+    const tr = mk("tr");
+    tr.dataset.id = v.id;
+    tr.dataset.name = String(v.name || v.id);
+    const name = tr.dataset.name;
+    const locked = mk("input");
+    Object.assign(locked, { type: "checkbox", checked: r.locked === true });
+    locked.setAttribute("aria-label", "Neměnit: " + name);
+    const note = mk("input", "note");
+    Object.assign(note, { maxLength: 200, autocomplete: "off", value: typeof r.note === "string" ? r.note : "" });
+    note.setAttribute("aria-label", "Poznámka: " + name);
+    const cells = [numInput(r.min_temp, "Min °C: " + name), numInput(r.max_temp, "Max °C: " + name), locked, note].map((el) => {
+      const td = mk("td");
+      td.append(el);
+      return td;
+    });
+    tr.append(mk("td", "", name), mk("td", "", String(v.circuit || "")), ...cells);
+    return tr;
+  }));
+  $("hhValves").hidden = !valves.length;
+  $("hhValvesEmpty").hidden = valves.length > 0;
+  renderDeclined();
+  $("hhForm").hidden = false;
+}
+
+function countNotes() {
+  $("hhNotesCount").textContent = $("hhNotes").value.length + " / 1000";
+}
+$("hhNotes").oninput = countNotes;
+
+function renderDeclined() {
+  const list = (hh.data && hh.data.household && hh.data.household.declined) || [];
+  $("hhDeclined").replaceChildren(...list.filter((d) => d && typeof d.id === "string").map((d) => {
+    const row = mk("div", "row");
+    const g = mk("div", "grow");
+    const pr = d.proposal && typeof d.proposal === "object" ? d.proposal : {};
+    g.append(mk("div", "n", [d.place, pr.title].filter(Boolean).join(" · ") || "Návrh"));
+    if (d.reason) g.append(mk("div", "sg", "Důvod: " + d.reason));
+    const at = Date.parse(d.at);
+    g.append(mk("div", "m", [BY[d.by] || d.by, at ? fmtDate(at / 1000) : ""].filter(Boolean).join(" · ")));
+    const b = mk("button", "sf", "Zrušit");
+    b.type = "button";
+    b.disabled = hh.busy;
+    b.onclick = () => undecline(d.id);
+    row.append(g, b);
+    return row;
+  }));
+  $("hhDeclinedEmpty").hidden = list.length > 0;
+}
+
+// A temperature field: null when empty, a number, or undefined when what was typed
+// is not one (type=number reports that as badInput with an empty value).
+function tempValue(i) {
+  i.removeAttribute("aria-invalid");
+  if (i.validity.badInput) return undefined;
+  const raw = i.value.trim().replace(",", ".");
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+// The form as household.save's profile; null (fields marked) when a temperature is not a number.
+function householdBody() {
+  const occupants = {};
+  for (const c of $("hhOccupants").querySelectorAll("[data-occ]")) occupants[c.dataset.occ] = c.checked;
+  const rooms = {};
+  const bad = [];
+  for (const tr of $("hhValves").tBodies[0].rows) {
+    const [min, max, locked, note] = [...tr.querySelectorAll("input")];
+    const [lo, hi] = [tempValue(min), tempValue(max)];
+    for (const [i, v] of [[min, lo], [max, hi]]) {
+      if (v === undefined) { i.setAttribute("aria-invalid", "true"); bad.push(tr.dataset.name); }
+    }
+    const room = { min_temp: lo, max_temp: hi, locked: locked.checked, note: note.value.trim() };
+    if (room.min_temp != null || room.max_temp != null || room.locked || room.note) rooms[tr.dataset.id] = room;
+  }
+  if (bad.length) {
+    show("hhMsg", "Teplota není číslo: " + [...new Set(bad)].join(", ") + ".", true);
+    return null;
+  }
+  return { occupants, style: hh.style, notes: $("hhNotes").value.trim(), rooms };
+}
+
+$("hhSave").onclick = async () => {
+  if (hh.busy) return;
+  const body = householdBody();
+  if (!body) return;
+  hh.busy = true;
+  $("hhSave").disabled = true;
+  show("hhMsg", "Ukládám…");
+  try {
+    const r = await call("POST", "api/household", { household: body });
+    if (r.household) hh.data.household = r.household;
+    renderHousehold();
+    $("hhMsg").textContent = "Uloženo. Poradce s tím počítá od příští analýzy.";
+    $("hhMsg").className = "msg ok";
+    adviceOutdated();
+  } catch (e) {
+    show("hhMsg", e.message, true);  // Homecraft's sentence; the form keeps what was typed
+  } finally {
+    hh.busy = false;
+    $("hhSave").disabled = false;
+    renderDeclined();
+  }
+};
+
+async function undecline(id) {
+  if (hh.busy) return;
+  hh.busy = true;
+  renderDeclined();
+  let stale = false;
+  try {
+    const r = await call("POST", "api/household/undecline", { declined_id: id });
+    if (r.household) hh.data.household.declined = r.household.declined;
+    show("hhMsg", "");
+    adviceOutdated();
+  } catch (e) {
+    show("hhMsg", e.message, true);
+    stale = e.code === "stale";
+  } finally {
+    hh.busy = false;
+    renderDeclined();
+  }
+  if (stale) await loadHousehold(true);  // gone meanwhile: the list as Homecraft has it now
+}
 
 // One POST per key at a time; a newer value waits and goes after it.
 const saving = {};  // key -> true while its POST runs
