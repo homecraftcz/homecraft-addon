@@ -201,8 +201,10 @@ def test_sync_valves_rejects_bad_lists():
             with pytest.raises(policy.OpError) as e:
                 await trv.start("v0", PROFILE, True, valves=bad)
             assert e.value.code == "bad_request" and "valves" in e.value.message
+        conn = client._Conn(None, None, lambda: None, None)
         with pytest.raises(policy.OpError) as e:
-            await trv.start("v0", PROFILE, True, apply=False, valves=["climate.a"])
+            req = {"instance": "v0", "config": PROFILE, "valves": ["climate.a"]}
+            await client._dispatch("trv.check", req, conn)
         assert e.value.code == "bad_request"
 
     asyncio.run(scenario())
@@ -211,7 +213,8 @@ def test_sync_valves_rejects_bad_lists():
 
 def test_sync_valves_waits_and_sets_only_those(monkeypatch):
     """Only the listed valves get RPCs: `late` shows in the sensor on a later
-    read (the sensor itself is missing at first), `ghost` never does."""
+    read (the sensor is missing at first, then HA is unreachable), `ghost`
+    never does."""
     calls = []  # (gateway, method, BluTrv id)
     remote: dict = {}
 
@@ -257,10 +260,10 @@ def test_sync_valves_waits_and_sets_only_those(monkeypatch):
 
         async def fake_sensor(instance):
             reads.append(instance)
-            if len(reads) == 1:
-                raise policy.OpError("not_found", instance)
+            if len(reads) < 3:
+                raise policy.OpError("not_found" if len(reads) == 1 else "ha_unreachable", "")
             first = {"climate.a_valve": "AA:AA:AA:AA:AA:01", "climate.b_valve": "aa:aa:aa:aa:aa:02"}
-            if len(reads) > 2:
+            if len(reads) > 3:
                 first["climate.late_valve"] = "aa:aa:aa:aa:aa:03"
             gateways = {
                 gw1["url"]: {**gw1, "valves": first},
@@ -290,7 +293,7 @@ def test_sync_valves_waits_and_sets_only_those(monkeypatch):
         return trv.status("v1"), len(reads)
 
     job, reads = asyncio.run(scenario())
-    assert reads > 2 and not job["error"]
+    assert reads > 3 and not job["error"]
     by = {v["entity_id"]: v for v in job["valves"]}
     assert set(by) == {"climate.b_valve", "climate.late_valve", "climate.ghost_valve"}
     assert by["climate.b_valve"]["config"] == by["climate.late_valve"]["config"] == "ok"
@@ -299,3 +302,36 @@ def test_sync_valves_waits_and_sets_only_those(monkeypatch):
     assert ghost["config"] == "failed" and ghost["gateway"] == "" and "Shelly BLU" in ghost["error"]
     assert not [c for c in calls if c[0] == "gw2"]  # a gateway without listed valves
     assert {c[2] for c in calls if c[1] == "BluTrv.Call"} == {2, 3}  # not a_valve (1)
+
+
+def test_sync_valves_ends_with_a_row_per_valve(monkeypatch):
+    """HA failing until WAIT_VALVES, or the wait cancelled: the job ends and
+    each listed valve has its failed row."""
+
+    async def ha_failed(instance):
+        raise policy.OpError("ha_failed", "HTTP 502")
+
+    async def scenario():
+        monkeypatch.setattr(trv, "_gateways_sensor", ha_failed)
+        monkeypatch.setattr(trv, "POLL", 0.01)
+        monkeypatch.setattr(trv, "WAIT_VALVES", 0.05)
+        await trv.start("v2", PROFILE, False, valves=["climate.a", "climate.b"])
+        while trv.status("v2")["running"]:
+            await asyncio.sleep(0.01)
+        failed = trv.status("v2")
+        monkeypatch.setattr(trv, "WAIT_VALVES", 60.0)
+        await trv.start("v3", PROFILE, False, valves=["climate.a"])
+        await asyncio.sleep(0.03)
+        for task in list(trv._tasks):
+            task.cancel()
+        await asyncio.sleep(0.01)
+        return failed, trv.status("v3")
+
+    failed, cancelled = asyncio.run(scenario())
+    assert failed["error"] == "ha_failed" and not failed["running"]
+    assert [(v["entity_id"], v["config"]) for v in failed["valves"]] == [
+        ("climate.a", "failed"),
+        ("climate.b", "failed"),
+    ]
+    assert not cancelled["running"] and cancelled["finished_at"]
+    assert [v["config"] for v in cancelled["valves"]] == ["failed"]

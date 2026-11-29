@@ -365,13 +365,23 @@ def _entry(eid: str, gw: dict, mac: str) -> dict:
     }
 
 
-async def _run(job: dict, gateways: dict, config: dict, update: bool, apply: bool) -> None:
+def _valves(gw: object) -> dict:
+    """{climate: BT mac} of one gateway of the sensor, {} if it is not that shape."""
+    valves = gw.get("valves") if isinstance(gw, dict) else None
+    return valves if isinstance(valves, dict) else {}
+
+
+async def _run(
+    job: dict, gateways: dict, config: dict, update: bool, apply: bool, only: set | None = None
+) -> None:
+    """The job over `gateways`; with `only` just those valves, and gateways without any skipped."""
     try:
         async with aiohttp.ClientSession() as http:
             work = []
             for gw in gateways.values():
-                if isinstance(gw, dict) and isinstance(gw.get("valves"), dict):
-                    valves = [_entry(e, gw, str(m).lower()) for e, m in gw["valves"].items()]
+                picked = {e: m for e, m in _valves(gw).items() if only is None or e in only}
+                if picked:
+                    valves = [_entry(e, gw, str(m).lower()) for e, m in picked.items()]
                     job["valves"] += valves
                     work.append(_gateway(http, gw, valves, config, update, apply))
             await asyncio.gather(*work)
@@ -402,35 +412,43 @@ def _missing(eid: str) -> dict:
 
 async def _run_waiting(job: dict, instance: str, valves: list[str], config: dict, update: bool):
     """trv.sync of only `valves`: waits until the circuit's sensor lists them
-    all (a missing sensor too: a new circuit gets it after its first Apply),
-    then sets them; other valves of their gateways are not touched."""
+    all, then sets them; other valves of their gateways are not touched. Until
+    WAIT_VALVES any HA error counts as "not yet": a new circuit has no sensor
+    before its first Apply, and HA may be reloading right after one."""
+    wanted = set(valves)
     deadline = time.monotonic() + WAIT_VALVES
-    picked: dict = {}
+    gateways: dict = {}
+    found: set = set()
     try:
         while True:
+            error = ""
             try:
                 sensor = await _gateways_sensor(instance)
+                gateways = (sensor.get("attributes") or {}).get("gateways")
+                gateways = gateways if isinstance(gateways, dict) else {}
             except policy.OpError as e:
-                if e.code != "not_found":
+                if e.code == "bad_request":
                     raise
-                sensor = {}
-            gateways = (sensor.get("attributes") or {}).get("gateways")
-            picked = {}
-            for key, gw in (gateways if isinstance(gateways, dict) else {}).items():
-                if isinstance(gw, dict) and isinstance(gw.get("valves"), dict):
-                    mine = {e: m for e, m in gw["valves"].items() if e in valves}
-                    if mine:
-                        picked[key] = {**gw, "valves": mine}
-            found = {e for gw in picked.values() for e in gw["valves"]}
-            if found == set(valves) or time.monotonic() > deadline:
+                error = e.code  # keep the last read gateways
+            found = wanted & {e for gw in gateways.values() for e in _valves(gw)}
+            if found == wanted or time.monotonic() > deadline:
                 break
             await asyncio.sleep(POLL)
+        if error and found != wanted:
+            logger.warning("Hlavice %s: senzor bran nelze číst: %s", instance, error)
+            job["error"] = error
         job["valves"] += [_missing(e) for e in valves if e not in found]
-    except Exception as e:  # HA's error: the job ends with it, nothing set
-        logger.warning("Hlavice %s: senzor bran nelze číst: %s", instance, e)
+        await _run(job, gateways, config, update, True, only=found)
+    except Exception as e:  # never a silent end, as in _run
+        logger.warning("Hlavice %s: čekání selhalo: %s", instance, type(e).__name__)
         job["error"] = e.code if isinstance(e, policy.OpError) else type(e).__name__
-        picked = {}
-    await _run(job, picked, config, update, True)
+    finally:  # cancelled or failed before _run: trv.status must not run forever
+        if job["running"]:
+            job["error"] = job["error"] or "stopped"
+            job["running"] = False
+            job["finished_at"] = time.time()
+            if not job["valves"]:
+                job["valves"] = [_missing(e) for e in valves]
 
 
 async def start(

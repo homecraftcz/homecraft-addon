@@ -421,6 +421,12 @@ a Behavior (`TRV.SetConfig`: příznaky, minimální otevření ventilu, kompenz
 výchozí boost a override, rozsah cílové teploty), každé v rozsahu podle Shelly
 API. Nastavení pak zpětně přečte a porovná. `trv.check` hlavice jen přečte
 a vrátí, co se liší (chtěná a skutečná hodnota) a kde je nový firmware.
+`trv.sync` s `valves` (seznam `climate.…`, např. hlavice nově přidané po
+Apply topení) nastaví jen tyto hlavice; ostatní hlavice okruhu ani brány bez
+nich nedostanou žádný příkaz. Senzor bran se překresluje jednou za minutu,
+proto úloha na pozadí nejdéle 3 minuty čeká, než v něm uvedené hlavice budou
+(chybějící senzor nebo nedostupný HA se v té době bere jako „ještě ne“).
+Hlavice, která se neobjeví, má v `trv.status` vlastní řádek `failed` s chybou.
 Úloha běží na pozadí, průběh vrací `trv.status`; pozastavení doplňku
 rozběhnutou úlohu nezastaví, jen nedovolí novou.
 

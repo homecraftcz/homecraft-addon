@@ -722,7 +722,9 @@ async def _dispatch(op: object, req: dict, conn: _Conn) -> object:
             req["instance"], req["config"], req.get("update", True), valves=req.get("valves")
         )
     if op == "trv.check":  # read only: what differs from the circuit's settings
-        return await trv.start(req["instance"], req["config"], True, apply=False)
+        return await trv.start(
+            req["instance"], req["config"], True, apply=False, valves=req.get("valves")
+        )
     if op == "trv.status":
         return trv.status(req["instance"])
     raise policy.OpError("unknown_op", str(op)[:64])
