@@ -678,6 +678,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
         </div>
         <div class="tbl" id="audit"></div>
         <p id="auditEmpty" class="help">Zatím žádné operace.</p>
+        <div id="auditMsg" class="msg" role="status"></div>
         <div class="btns" id="auditPager" hidden>
           <button type="button" class="sf" id="auditNewer">Novější</button>
           <span class="help" id="auditRange" aria-live="polite"></span>
@@ -1029,14 +1030,24 @@ function renderAudit() {
   $("auditEmpty").textContent = auditRefused ? "Nic odmítnuto." : "Zatím žádné operace.";
 }
 
-async function refreshAudit() {
+let auditSeq = 0;  // the newest request wins: an older answer (another page / filter) is dropped
+async function refreshAudit(auto) {
+  if (auto && auditOffset > 0) return;  // an older page stays still while it is read
+  const seq = ++auditSeq;
   const q = "?offset=" + auditOffset + "&limit=" + AUDIT_PAGE + (auditRefused ? "&refused=1" : "");
-  auditPage = await call("GET", "api/audit" + q);
+  const got = await call("GET", "api/audit" + q);
+  if (seq !== auditSeq) return;
+  auditPage = got;
   // the list got shorter than this page (older entries dropped): back to the newest
   if (auditOffset && !auditPage.entries.length) { auditOffset = 0; return refreshAudit(); }
   renderAudit();
 }
-const auditGo = (refused, offset) => { auditRefused = refused; auditOffset = offset; refreshAudit().catch(() => {}); };
+const auditGo = (refused, offset) => {
+  auditRefused = refused;
+  auditOffset = offset;
+  show("auditMsg", "");
+  refreshAudit().catch((e) => show("auditMsg", "Audit se nepodařilo načíst: " + e.message, true));
+};
 $("auditAll").onclick = () => auditGo(false, 0);
 $("auditRefused").onclick = () => auditGo(true, 0);
 $("auditNewer").onclick = () => auditGo(auditRefused, Math.max(0, auditOffset - AUDIT_PAGE));
@@ -2313,7 +2324,9 @@ function renderHousehold() {
   // The questionnaire is Homecraft's (household.get `questions`): a question changes there, not here.
   const qs = Array.isArray(hh.data && hh.data.questions) ? hh.data.questions : [];
   hh.answers = {};
-  $("hhQuestions").replaceChildren(...qs.filter((q) => q && typeof q.id === "string").map((q) => questionBox(q, p[q.id])));
+  // a question type this panel does not know is left out (its stored answer goes back as is)
+  const known = qs.filter((q) => q && typeof q.id === "string" && ["multi", "single", "text"].includes(q.type));
+  $("hhQuestions").replaceChildren(...known.map((q) => questionBox(q, p[q.id])));
   if (!qs.length) show("hhMsg", "Tahle verze Homecraftu dotazník neposílá.", true);
   const rooms = p.rooms && typeof p.rooms === "object" ? p.rooms : {};
   const valves = Array.isArray(hh.data && hh.data.valves) ? hh.data.valves : [];
@@ -2368,7 +2381,7 @@ function questionBox(q, value) {
     }));
     box.append(occ);
   } else if (q.type === "single") {
-    hh.answers[q.id] = options.some((o) => o.value === value) ? value : q.default ?? (options[0] || {}).value;
+    if (options.some((o) => o.value === value)) hh.answers[q.id] = value;  // else unanswered until picked
     const seg = mk("div", "seg");
     seg.style.gridTemplateColumns = "repeat(" + Math.max(1, options.length) + ", minmax(0, 1fr))";
     seg.setAttribute("role", "group");
@@ -2384,7 +2397,7 @@ function questionBox(q, value) {
       return b;
     }));
     box.append(seg);
-  } else {
+  } else {  // text
     const max = Number.isInteger(q.max) ? q.max : 1000;
     const t = mk("textarea");
     Object.assign(t, { rows: 3, maxLength: max, value: typeof value === "string" ? value : "" });
@@ -2447,7 +2460,9 @@ function householdBody() {
     show("hhMsg", "Teplota není číslo: " + [...new Set(bad)].join(", ") + ".", true);
     return null;
   }
-  return { ...hh.answers, rooms };
+  // from the loaded profile: an answer this panel cannot show (an unknown question type) stays as stored
+  const { declined: _d, rooms: _r, ...loaded } = (hh.data && hh.data.household) || {};
+  return { ...loaded, ...hh.answers, rooms };
 }
 
 $("hhSave").onclick = async () => {
@@ -2495,7 +2510,7 @@ async function undecline(id) {
 
 async function refresh() {
   try {
-    await Promise.all([refreshStatus(), refreshAudit(), refreshUpdates(), refreshFeatures()]);
+    await Promise.all([refreshStatus(), refreshAudit(true), refreshUpdates(), refreshFeatures()]);
     show("connMsg", "");
   } catch (e) {
     show("connMsg", "Panel se nepodařilo načíst: " + e.message, true);
