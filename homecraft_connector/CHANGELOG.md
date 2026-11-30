@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.33.0
+## Nevydáno
 
 - improved: **Co Homecraft dělal** ukazuje 20 posledních operací a další po
   stránkách (**Novější** / **Starší**). Panel už nestahuje celý audit při každém
