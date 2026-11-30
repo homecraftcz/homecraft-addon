@@ -6,8 +6,8 @@ the live heating on Domů (#47, read only) and Topení (#48: read, plus the
 five helpers of a circuit the owner sets; #49: names and window valves saved
 through Homecraft's heating.save; #58: Doporučení, Homecraft's heating.advise
 and heating.advice_apply; #63: Domácnost, Nechci, household.* and
-heating.advice_decline) and Vzdálený přístup (#50: Tailscale's state, a QR
-code of the house address, the owner's remote_access.request).
+heating.advice_decline) and Vzdálený přístup (#50: a guide to add a phone, from
+the Tailscale add-on's state and a QR code of the house address).
 
 Only the Supervisor's ingress proxy may talk to it (HA add-on docs: allow
 172.30.32.2, deny everyone else); CONNECTOR_DEV=1 drops that check for the
@@ -583,8 +583,8 @@ def _by_instance(check: Callable[[web.Request, object], dict]) -> Callable:
 async def _heating_save(request: web.Request) -> web.Response:
     """Topení › Uložit (#49): the owner's names and window valves go to Homecraft
     as heating.save, which saves the circuit and applies heating (or refuses).
-    One of the Homecraft requests the panel makes (with remote_access.request and
-    the heating advice); nothing is changed here."""
+    One of the Homecraft requests the panel makes (with the heating advice and
+    the household); nothing is changed here."""
     done = await _ask_homecraft(
         request,
         "heating.save",
@@ -836,34 +836,6 @@ async def _remote_qr(request: web.Request) -> web.Response:
     return web.Response(text=remote.qr_svg(url), content_type="image/svg+xml")
 
 
-REQUEST_ERRORS = {
-    "offline": "Homecraft není připojený, žádost teď nejde odeslat.",
-    "paused": "Spojení s Homecraftem je vypnuté, žádost teď nejde odeslat.",
-    "unknown": "Spojení se přerušilo, nevíme, jestli žádost dorazila – zkuste to za chvíli.",
-    "unknown_op": "Tahle verze Homecraftu žádost z panelu neumí.",
-    "not_paired": "Doplněk není spárovaný s Homecraftem.",
-    "busy": "Homecraft je zaneprázdněný, zkuste to za chvíli.",
-}
-
-
-async def _remote_request(request: web.Request) -> web.Response:
-    """Požádat technika o zapnutí (#50): remote_access.request to Homecraft
-    (homecraftcz/homecraft#947), which records it for the technician (once in
-    24 h). Nothing is switched on here or by Homecraft."""
-    try:
-        result = await request.app[CLIENT].ask("remote_access.request", {"note": None})
-    except AskError as e:
-        return _ask_error(
-            e, "remote_access.request", "tailscale", REQUEST_ERRORS, "Žádost se nepovedla"
-        )
-    audit.record("remote_access.request", "tailscale", True)
-    logger.info("Majitel požádal o vzdálený přístup z panelu")
-    at = features._unix(result.get("requested_at") if isinstance(result, dict) else None)
-    at = at or time.time()
-    features.mark_remote_access_requested(at)  # until Homecraft's next report
-    return web.json_response({"ok": True, "requested_at": at})
-
-
 async def _network_devices(request: web.Request) -> web.Response:
     return web.json_response(network_devices.load())
 
@@ -970,7 +942,6 @@ def make_app(client: Client, pairing_code: str, verification_code: str) -> web.A
     app.router.add_post("/api/household/undecline", _household_undecline)
     app.router.add_get("/api/remote", _remote)
     app.router.add_get("/api/remote/qr.svg", _remote_qr)
-    app.router.add_post("/api/remote/request", _remote_request)
     app.router.add_get("/api/network-devices", _network_devices)
     app.router.add_put("/api/network-devices", _save_network_devices)
     app.router.add_post("/api/network-devices/seen", _network_devices_seen)

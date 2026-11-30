@@ -200,7 +200,7 @@ def test_error_reports_switch(run_panel, agent, monkeypatch):
 
     fresh, page, no_csrf, bad, on, body, after_on, off = run_panel(scenario)
     assert fresh["error_reports"] is False and fresh["system_log"] == {"state": "off"}
-    assert "Posílat chyby technikovi" in page and 'id="systemLogRestart"' in page
+    assert "Posílat chybová hlášení bez osobních údajů" in page and 'id="systemLogRestart"' in page
     assert (no_csrf, bad, on) == (403, 400, 200)
     assert body == {
         "ok": True,

@@ -19,6 +19,12 @@
   místo zařízení jen jeho druh (`climate.*`), bez oblasti, ze zprávy a stopy
   rozhodnutí odstraní názvy a texty (zůstanou čísla a kódy). Hlášení dál
   patří k domu, aby je technik mohl dohledat.
+- improved: **Vzdálený přístup** je návod, jak přidat další telefon nebo
+  počítač. Zapnutý je, kdykoli je v HA doplněk Tailscale, a údaje bere z něj:
+  název zařízení a tailnet z jeho webového rozhraní přes ingress (s tokenem
+  správce HA), jinak z Homecraftu. Tlačítko **Požádat technika o zapnutí**
+  je pryč (`/api/remote/request` zrušeno): jen zapsalo pruh u projektu
+  v Homecraftu a technikovi nic nepřišlo.
 - fix: Plamen v kroužku okruhu, který topí, je uprostřed (CSS třída stránky
   Topení měnila zarovnání kroužku).
 

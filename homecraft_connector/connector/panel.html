@@ -480,9 +480,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
       <div class="tile"><div class="l">Co se nainstaluje</div><div class="v">Doplněk Tailscale</div><div class="c">o nastavení se postará Homecraft</div></div>
       <div class="tile"><div class="l">Jak dlouho</div><div class="v">asi 10 minut</div><div class="c">technik vás provede krok za krokem</div></div>
     </div>
-    <p class="help">Vzdálený přístup zapíná technik. Požádejte ho, ozve se vám.</p>
-    <div class="btns"><button type="button" class="primary" id="raRequest">Požádat technika o zapnutí</button><span class="pill ok dotted" id="raRequested" hidden></span></div>
-    <div class="msg" id="raMsg" role="status"></div>
+    <p class="help">V tomto Home Assistantu zatím není doplněk Tailscale. Vzdálený přístup nastaví technik; jakmile doplněk poběží, najdete tady adresu domu a návod, jak přidat telefon.</p>
   </section>
   <section class="card" id="raOn" aria-labelledby="raOnH" hidden>
     <div class="hd"><span class="dot okd"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><div class="grow"><h2 class="t" id="raOnH">Vzdálený přístup je zapnutý</h2><div class="s">Home Assistant otevřete odkudkoli ze zařízení přihlášeného do vašeho Tailscale.</div></div><span class="pill ok dotted" id="raPill">Dostupné zvenku</span></div>
@@ -1207,17 +1205,15 @@ function renderHouse() {
 function renderRemoteAndTech() {
   // An older report has no `id`: the name tells.
   const ts = feats.features.find((f) => f.id ? f.id === "tailscale" : /tailscale/i.test(f.name));
-  // "On" is the tab's rule (feature + add-on installed, /api/remote); until it loads, the feature.
+  // "On" is the tab's rule (the Tailscale add-on installed, /api/remote); until it loads, the feature.
   const on = remoteData ? remoteData.enabled : !!ts;
   const broken = on && ts && ts.status === "addon_error";
-  const requested = (remoteData && remoteData.requested_at) || feats.remote_access_requested_at;
   $("tRemote").textContent = !on ? "Vypnuto" : broken ? "Chyba doplňku" : "Zapnuto";
   $("tRemoteDot").className = "dot" + (on && !broken ? " okd" : "");
   const tailnet = on && !broken && (remoteData ? remoteData.tailnet : ts.settings && ts.settings.tailnet);
   $("tRemoteSub").textContent = broken ? ts.error || "Technik o chybě ví z Homecraftu"
     : on ? (tailnet || "Adresu doplní technik")
-    : requested ? "Požádáno " + fmtTime(requested)
-    : "Zapnete v záložce Vzdálený přístup";
+    : "Nastavuje technik";
   $("tRemoteSub").className = "meta" + (tailnet ? " mono" : "");
   $("techName").textContent = feats.technician ? feats.technician + " · Homecraft" : "Homecraft";
   const lc = feats.last_change;
@@ -1285,9 +1281,6 @@ function renderRemote() {
   if (!r) return;
   $("raOff").hidden = r.enabled;
   $("raOn").hidden = $("raGrid").hidden = !r.enabled;
-  $("raRequest").hidden = !!r.requested_at;
-  $("raRequested").hidden = !r.requested_at;
-  if (r.requested_at) $("raRequested").textContent = "Žádost odeslána " + fmtTime(r.requested_at);
   if (!r.enabled) return;
   const running = r.addon.state === "started";
   $("raPill").textContent = !running ? "Doplněk Tailscale neběží" : r.https ? "Dostupné zvenku" : "HTTPS adresa vypnutá";
@@ -1295,10 +1288,12 @@ function renderRemote() {
   $("raUrl").textContent = r.url;
   $("raAddr").hidden = !r.url;
   $("raNoUrl").hidden = !!r.url;
-  $("raNoUrl").textContent = r.https ? "Adresu domu doplní technik, jakmile v Homecraftu vyplní jméno tailnetu."
+  $("raNoUrl").textContent = r.https ? (r.ha_token
+      ? "Adresu domu se nepodařilo zjistit z doplňku Tailscale. Běží a je přihlášený?"
+      : "Adresu domu zjistí panel z doplňku Tailscale, jakmile technik uloží token správce HA (Homecraft a bezpečnost › Pro technika).")
     : "HTTPS adresa není zapnutá, technik zapne proxy v doplňku Tailscale.";
   $("raNoUrl").className = r.https ? "help" : "alert warn";
-  $("raChecked").textContent = "Nastavil Homecraft" + (remoteCheckedAt
+  $("raChecked").textContent = (r.source === "tailscale" ? "Z doplňku Tailscale" : "Z Homecraftu") + (remoteCheckedAt
     ? " · zkontrolováno " + remoteCheckedAt.toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" }) : "");
   raField("raTailnet", r.tailnet || null);
   raField("raHost", r.hostname, [("Doplněk Tailscale " + r.addon.version).trim(), ADDON_STATE[r.addon.state] || r.addon.state]
@@ -1347,22 +1342,6 @@ window.addEventListener("hashchange", () => { if (location.hash === "#remote") r
 $("raCheck").onclick = () => refreshRemote(true);
 for (const b of $("raOs").children) b.onclick = () => { remoteOs = b.dataset.os; renderRemoteOs(); };
 renderRemoteOs();
-
-$("raRequest").onclick = async () => {
-  $("raRequest").disabled = true;
-  show("raMsg", "Odesílám…");
-  try {
-    const r = await call("POST", "api/remote/request", {});
-    show("raMsg", "Technik žádost uvidí v Homecraftu a ozve se vám.");
-    remoteData = { ...remoteData, requested_at: r.requested_at || Date.now() / 1000 };
-    renderRemote();
-    refreshFeatures().catch(() => {});  // the Domů tile
-  } catch (e) {
-    show("raMsg", e.message, true);
-  } finally {
-    $("raRequest").disabled = false;
-  }
-};
 
 $("raCopy").onclick = async () => {
   const url = remoteData && remoteData.url;

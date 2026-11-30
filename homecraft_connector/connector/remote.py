@@ -1,8 +1,11 @@
-"""Vzdálený přístup in the panel (#50): what the house has of Tailscale, read
-without the Tailscale API and without its keys. The tailnet and subnet come
-from Homecraft's features.report (homecraftcz/homecraft#945); the add-on's
-state, version and options from the Supervisor; the certificate's expiry from
-a TLS handshake with the house address, in the background."""
+"""Vzdálený přístup in the panel (#50): a guide to add another phone, from
+what the house has of Tailscale, read without the Tailscale API and its keys.
+The Tailscale add-on is the source: its state, version and options from the
+Supervisor; its device name and tailnet (MagicDNS) from its own read-only web
+UI (`tailscale web --readonly`, GET /api/data) through HA ingress, which needs
+the HA admin token (ha_token); without it the tailnet Homecraft reported
+(features.report, homecraftcz/homecraft#945). The certificate's expiry from a
+TLS handshake with the house address, in the background."""
 
 import asyncio
 import io
@@ -14,7 +17,7 @@ import time
 import aiohttp
 import segno
 
-from . import features, settings
+from . import features, ha_token, settings, ws_proxy
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,9 @@ SUPERVISOR_TIMEOUT = aiohttp.ClientTimeout(total=5)
 # The address goes into a QR code and the owner's phone: Tailscale DNS names only.
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 TAILNET = re.compile(rf"(?:{LABEL}\.)+ts\.net")
+
+NODE_TTL = 600.0  # Tailscale's own view, read again after this (a failure too)
+_node: dict = {"at": None, "data": None}
 
 # host -> (checked at, result); host -> the probe in flight
 _certs: dict[str, tuple[float, dict | None]] = {}
@@ -122,25 +128,80 @@ def cert(host: str, force: bool = False) -> tuple[dict | None, bool]:
     return result, task is not None and not task.done()
 
 
+async def _ingress_session(http: aiohttp.ClientSession, token: str) -> str | None:
+    """An ingress session from core as the admin (the Supervisor makes them
+    for core only), like ws_proxy's for Homecraft."""
+    ws = await ws_proxy.connect(
+        http, settings.HA_URL.replace("http", "ws", 1) + "/api/websocket", token
+    )
+    try:
+        await ws.send_json(
+            {"id": 1, "type": "supervisor/api", "endpoint": "/ingress/session", "method": "post"}
+        )
+        while not (
+            isinstance(reply := await ws.receive_json(timeout=10), dict) and reply.get("id") == 1
+        ):
+            pass
+    finally:
+        await ws.close()
+    result = reply.get("result") if reply.get("success") else None
+    session = result.get("session") if isinstance(result, dict) else None
+    return session if isinstance(session, str) else None
+
+
+async def _tailscale_node(http: aiohttp.ClientSession, addon: dict) -> dict | None:
+    """{device, tailnet} as the Tailscale add-on itself sees them (its web
+    UI's GET /api/data through ingress); None without the admin token, a
+    running add-on or an answer. Cached NODE_TTL, a failure too."""
+    at = _node["at"]
+    if at is not None and time.monotonic() - at < NODE_TTL:
+        return _node["data"]
+    data = None
+    token, entry = ha_token.load(), addon.get("ingress_url")
+    if token and isinstance(entry, str) and entry.startswith("/api/hassio_ingress/"):
+        try:
+            if session := await _ingress_session(http, token):
+                async with http.get(
+                    f"{settings.HA_URL}{entry.rstrip('/')}/api/data",
+                    cookies={"ingress_session": session},
+                    timeout=SUPERVISOR_TIMEOUT,
+                ) as r:
+                    data = await r.json(content_type=None) if r.status == 200 else None
+        except Exception as e:  # the guide works without it: the reported tailnet
+            logger.debug("Tailscale web nepřečten: %s", type(e).__name__)
+            data = None
+    node = None
+    if isinstance(data, dict):
+        # TailnetName is the MagicDNS name (tailXXXX.ts.net), DomainName the display name
+        tailnet = str(data.get("TailnetName") or "").strip().lower().rstrip(".")
+        device = str(data.get("DeviceName") or "").strip().lower()
+        if TAILNET.fullmatch(tailnet) and re.fullmatch(LABEL, device):
+            node = {"device": device, "tailnet": tailnet}
+    _node.update(at=time.monotonic(), data=node)
+    return node
+
+
 async def address() -> dict:
-    """The house address and what it rests on. `enabled` = the project has the
-    tailscale feature and the Tailscale add-on is installed; `fqdn` is "" until
-    the tailnet is known and while the add-on does not serve HTTPS."""
+    """The house address and what it rests on. `enabled` = the Tailscale
+    add-on is installed (whoever installed it); `fqdn` is "" until the tailnet
+    is known and while the add-on does not serve HTTPS."""
     report = features.load()
     feature = _feature(report, "tailscale")
     ts = feature.get("settings") if feature else None
     ts = ts if isinstance(ts, dict) else {}
-    host = None
+    host = node = None
     async with aiohttp.ClientSession() as http:
-        addon = await _supervisor(http, f"/addons/{ADDON}/info") if feature else None
+        addon = await _supervisor(http, f"/addons/{ADDON}/info")
         options = addon.get("options") if addon else None
         options = options if isinstance(options, dict) else {}
         if addon:  # the add-on names the device after the host unless an option says otherwise
             host = options.get("hostname") or (await _supervisor(http, "/host/info") or {}).get(
                 "hostname"
             )
-    hostname = machine_name(host)
-    tailnet = str(ts.get("tailnet") or "").strip().lower().rstrip(".")
+            if addon.get("state") == "started":
+                node = await _tailscale_node(http, addon)
+    hostname = node["device"] if node else machine_name(host)
+    tailnet = node["tailnet"] if node else str(ts.get("tailnet") or "").strip().lower().rstrip(".")
     tailnet = tailnet if TAILNET.fullmatch(tailnet) else ""
     enabled = addon is not None
     https = enabled and _https_on(options)
@@ -154,6 +215,7 @@ async def address() -> dict:
         "addon": addon,
         "options": options,
         "settings": ts,
+        "source": "tailscale" if node else "homecraft" if tailnet else "",
     }
 
 
@@ -181,7 +243,9 @@ async def status(force: bool = False) -> dict:
     subnet = a["settings"].get("subnet")
     return {
         "enabled": enabled,
-        "requested_at": report["remote_access_requested_at"],
+        # where the address comes from: the add-on itself, or Homecraft's report
+        "source": a["source"],
+        "ha_token": ha_token.load() is not None,
         "url": f"https://{fqdn}" if fqdn else "",
         "https": a["https"],
         "tailnet": a["tailnet"],

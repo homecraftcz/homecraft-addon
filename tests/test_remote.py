@@ -1,5 +1,5 @@
-"""Vzdálený přístup (#50): status from features.report and the Supervisor, the QR
-code, the owner's remote_access.request and the certificate probe."""
+"""Vzdálený přístup (#50): status from the Tailscale add-on (Supervisor, its web
+UI through ingress) and features.report, the QR code and the certificate probe."""
 
 import asyncio
 import ssl
@@ -11,8 +11,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from connector import audit, features, panel, remote, settings
-from connector.client import AskError
+from connector import features, ha_token, remote, settings
 
 TAILSCALE = {
     "name": "Tailscale",
@@ -51,12 +50,26 @@ def status(force=False):
     return asyncio.run(remote.status(force))
 
 
-def test_status_without_the_feature_asks_nobody(supervisor):
-    features.save({"features": [], "remote_access_requested_at": 1_700_000_000})
+def test_status_without_the_addon_is_off(supervisor):
+    features.save({"features": []})
     s = status()
     assert s["enabled"] is False and s["url"] == "" and s["addon"] is None
-    assert s["requested_at"] == 1_700_000_000
-    assert supervisor["calls"] == []
+    assert supervisor["calls"] == [INFO]
+
+
+def test_the_addon_without_the_feature_is_on(supervisor, monkeypatch):
+    """Tailscale installed by anyone: the guide shows; the tailnet from the add-on."""
+    supervisor[INFO] = {**ADDON, "ingress_url": "/api/hassio_ingress/tok/"}
+
+    async def node(http, addon):
+        assert addon["ingress_url"] == "/api/hassio_ingress/tok/"
+        return {"device": "dum", "tailnet": "tail9.ts.net"}
+
+    monkeypatch.setattr(remote, "_tailscale_node", node)
+    features.save({"features": []})
+    s = status()
+    assert s["enabled"] is True and s["url"] == "https://dum.tail9.ts.net"
+    assert s["source"] == "tailscale" and s["hostname"] == "dum"
 
 
 def test_status_feature_without_the_addon_is_off(supervisor):
@@ -233,74 +246,6 @@ def test_remote_endpoint_force(run_panel, supervisor):
     ]
 
 
-def post_request(run_panel, nonce=True, then=None):
-    headers = {"X-Homecraft-Panel": panel.NONCE} if nonce else {}
-
-    async def scenario(http):
-        r = await http.post("/api/remote/request", json={}, headers=headers)
-        body = await r.json() if r.content_type == "application/json" else None
-        return r.status, body, (await then(http) if then else None)
-
-    return run_panel(scenario)
-
-
-def test_request_offline_is_409(run_panel):
-    code, body, _ = post_request(run_panel)  # the agent is not connected: the real ask()
-    assert code == 409 and body["code"] == "offline" and "není připojený" in body["error"]
-    assert audit.recent()[0]["op"] == "remote_access.request"
-    assert audit.recent()[0]["code"] == "offline"
-    assert features.load()["remote_access_requested_at"] is None
-
-
-def test_request_needs_the_nonce(run_panel, agent, monkeypatch):
-    async def ask(op, payload, timeout=None):
-        raise AssertionError("must not be sent")
-
-    monkeypatch.setattr(agent, "ask", ask)
-    assert post_request(run_panel, nonce=False)[0] == 403
-
-
-def test_request_sends_and_keeps_requested_at(run_panel, agent, monkeypatch, supervisor):
-    asked = []
-
-    async def ask(op, payload, timeout=None):
-        asked.append((op, payload))
-        return {"requested_at": 1_800_000_000.5}
-
-    async def then(http):
-        return (await (await http.get("/api/remote")).json())["requested_at"]
-
-    features.save({"features": [TAILSCALE], "technician": "Karel"})
-    received = features.load()["received_at"]
-    monkeypatch.setattr(agent, "ask", ask)
-    code, body, shown = post_request(run_panel, then=then)
-    assert (code, body) == (200, {"ok": True, "requested_at": 1_800_000_000.5})
-    assert asked == [("remote_access.request", {"note": None})]
-    assert audit.recent()[0]["ok"] is True
-    stored = features.load()
-    assert shown == stored["remote_access_requested_at"] == 1_800_000_000.5
-    assert stored["technician"] == "Karel" and stored["received_at"] == received
-
-
-@pytest.mark.parametrize(
-    ("err", "code"),
-    [
-        (AskError("unknown"), 502),
-        (AskError("busy", panel.HUB_BUSY), 409),
-        (AskError("not_paired"), 502),
-        (AskError("internal", "boom"), 502),
-    ],
-)
-def test_request_errors(run_panel, agent, monkeypatch, err, code):
-    async def ask(op, payload, timeout=None):
-        raise err
-
-    monkeypatch.setattr(agent, "ask", ask)
-    status_, body, _ = post_request(run_panel)
-    assert status_ == code and body["ok"] is False and body["code"] == err.code
-    assert panel.HUB_BUSY not in body["error"] and "boom" not in body["error"]  # Czech texts only
-
-
 class FakeWriter:
     def __init__(self, cert):
         self.cert, self.closed = cert, False
@@ -392,3 +337,49 @@ def test_cert_cache_probes_in_the_background_once(monkeypatch):
         return len(probes)
 
     assert asyncio.run(go()) == 3
+
+
+def test_tailscale_node_reads_its_web_ui(monkeypatch):
+    """GET /api/data of `tailscale web --readonly` through ingress, with the admin token."""
+    seen = {}
+
+    async def session(http, token):
+        seen["token"] = token
+        return "sess1"
+
+    async def data(request):
+        seen["cookie"] = request.cookies.get("ingress_session")
+        seen["path"] = request.path
+        return web.json_response(
+            {"DeviceName": "dum", "TailnetName": "Tail9.ts.net.", "DomainName": "karel@x"}
+        )
+
+    async def scenario():
+        app = web.Application()
+        app.router.add_get("/api/hassio_ingress/tok/api/data", data)
+        server = TestServer(app)
+        await server.start_server()
+        monkeypatch.setattr(settings, "HA_URL", str(server.make_url("")).rstrip("/"))
+        async with aiohttp.ClientSession() as http:
+            addon = {"ingress_url": "/api/hassio_ingress/tok/"}
+            first = await remote._tailscale_node(http, addon)
+            again = await remote._tailscale_node(http, addon)  # cached
+        await server.close()
+        return first, again
+
+    monkeypatch.setattr(remote, "_ingress_session", session)
+    monkeypatch.setattr(remote, "_node", {"at": None, "data": None})
+    ha_token.save("admin-token")
+    first, again = asyncio.run(scenario())
+    assert first == again == {"device": "dum", "tailnet": "tail9.ts.net"}
+    assert seen == {
+        "token": "admin-token",
+        "cookie": "sess1",
+        "path": "/api/hassio_ingress/tok/api/data",
+    }
+    # no admin token: nobody asked, the report's tailnet stands
+    ha_token.clear()
+    monkeypatch.setattr(remote, "_node", {"at": None, "data": None})
+    assert (
+        asyncio.run(remote._tailscale_node(None, {"ingress_url": "/api/hassio_ingress/t/"})) is None
+    )
