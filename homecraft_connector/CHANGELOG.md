@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.33.0
+
+- improved: **Co Homecraft dělal** ukazuje 20 posledních operací a další po
+  stránkách (**Novější** / **Starší**). Panel už nestahuje celý audit při každém
+  obnovení (`GET /api/audit?offset=&limit=&refused=1`).
+- improved: **Pozastavit Homecraft** se jmenuje **Spojení s Homecraftem**
+  (zapnuto / vypnuto) a je jen v **Homecraft a bezpečnost**, ne i na **Domů**.
+  Chování je stejné: vypnuté spojení odmítne každý požadavek Homecraftu.
+- improved: **Domácnost** je dotazník, který posílá Homecraft
+  (homecraftcz/homecraft#1025): panel vykreslí otázky, jak přijdou, takže
+  nová otázka nepotřebuje novou verzi doplňku.
+- improved: Topení bez podzáložky **Kdy topit** a bez připomenutí otevřeného
+  okna: pravidlo Počasí, časy a připomenutí se nastavují na kartě topení
+  v HA. Panel už helpery okruhu nemění (`/api/heating/helper` zrušeno).
+- fix: Plamen v kroužku okruhu, který topí, je uprostřed (CSS třída stránky
+  Topení měnila zarovnání kroužku).
+
 ## 0.32.0
 
 - new: `trv.sync` umí nastavit jen vybrané hlavice (`valves`), např. nově

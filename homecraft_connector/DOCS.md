@@ -89,20 +89,17 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
   Dále seznam **Co máte od Homecraftu** (verze, stav; u topení a vzdáleného
   přístupu **Nastavit**, ostatní „jen přehled“), karta **Váš technik** (kdo
   naposledy spustil Apply, poslední změna, operace za 24 h a odmítnuté, odkaz
-  **Co Homecraft dělal**), **Pozastavit Homecraft** a **Aktualizace**, jen
-  když nějaká čeká.
+  **Co Homecraft dělal**) a **Aktualizace**, jen když nějaká čeká.
 - **Topení**: vlevo okruhy z Homecraftu (počet hlavic, topí / útlum) a odkaz
   **Otevřít kartu topení** (pohled okruhu v HA podle atributu `url`
   `binary_sensor.heating_state_<okruh>`, jinak `/lovelace`). Vybraný okruh má
-  šest podzáložek:
+  pět podzáložek (režim, rozvrhy, programy, pravidlo Počasí a připomenutí
+  okna se nastavují na kartě topení v HA, ne v panelu):
   - **Hlavice**: název, místnost (z ID entity `climate.<místnost>_valve`),
     teplota, cíl, fáze (rychlý start, doběh, doběh čerpadla, zavřeno, jinak
     topí / drží teplotu) a baterie;
   - **Okna**: stav (zavřeno / otevřeno N min), které hlavice okno zavře,
-    varování „Okno nezavírá žádnou hlavici“ a **Připomenout otevřené okno po**
-    (0–120 min po 5, 0 = nikdy);
-  - **Kdy topit**: věta, zda kotel v režimu Počasí smí topit, přepínač
-    **Venkovní teplotou** / **Časem**, práh (5–25 °C po 0,5) nebo čas od–do;
+    varování „Okno nezavírá žádnou hlavici“;
   - **Kotel**: jen čtení (relé kotle `switch.boiler_<okruh>`, doběh čerpadla;
     z Homecraftu zdroj tepla, výkon a blokace taktování, jen ty, které technik
     vyplnil, homecraftcz/homecraft#952);
@@ -131,10 +128,12 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
     ostatních `[n]` ve shrnutí zůstávají. Pod nálezy je **Co přinesly změny**:
     dny s použitými změnami, co se změnilo a výsledek (nebo kdy bude);
     bez sledování spotřeby v Homecraftu se sekce neukáže.
-  - **Domácnost** (pro celý dům, ne okruh): kdo tu žije (starší lidé, malé
-    děti, práce z domu), styl topení (Pohodlí / Vyváženě / Úspora), poznámky
-    pro poradce (nejvýš 1000 znaků) a u každé hlavice min a max °C, **Neměnit**
-    a poznámka. **Uložit** pošle `household.save`; hodnoty kontroluje
+  - **Domácnost** (pro celý dům, ne okruh): dotazník, který posílá Homecraft
+    (`household.get` `questions`, homecraftcz/homecraft#1025; teď kdo tu
+    žije, styl topení a poznámky pro poradce). Panel otázky vykreslí podle
+    typu (zaškrtávací políčka, jedna z možností, text), novou otázku ukáže bez
+    nové verze doplňku. Pod dotazníkem u každé hlavice min a max °C,
+    **Neměnit** a poznámka. **Uložit** pošle `household.save`; hodnoty kontroluje
     Homecraft, panel jen tvar a velikost (nejvýš 100 hlavic s nastavením,
     32 KiB). Poradce hodnoty u hlavic nikdy nepřekročí. **Odmítnuté návrhy**
     ukazují, co kdo odmítl a proč; **Zrušit** pošle `household.undecline`
@@ -144,18 +143,6 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
     V auditu je `household.save`, `household.undecline` a
     `heating.advice_decline` (okruh) s jménem uživatele HA jako u Použít.
 
-  **Co mění majitel sám**: připomenutí okna a pravidlo Počasí. Jsou to
-  helpery okruhu v HA (`input_number.heating_window_reminder_<okruh>`,
-  `input_number.heating_weather_threshold_<okruh>`,
-  `input_select.heating_auto_rule_<okruh>`,
-  `input_datetime.heating_time_from_<okruh>` a `heating_time_to_<okruh>`);
-  panel je uloží po Enter, po opuštění pole a u čísel i chvíli (0,8 s) po
-  poslední změně, a potvrdí „Uloženo“. Když uložení selže, vrátí do pole
-  hodnotu z HA. Doplněk smí přes panel nastavit jen těchto pět helperů
-  okruhů, které Homecraft nahlásil v souhrnu, a jen v jejich rozsahu; jiné
-  entity ani služby panel nevolá. Když helper v HA chybí, panel to řekne
-  a nic neuloží (technik ho doplní Apply). Každá změna je v **Co Homecraft
-  dělal** (`panel.helper`, okruh a klíč, bez hodnoty).
   **Názvy a okna přes Homecraft**: majitel přejmenuje okruh (tužka u názvu),
   hlavici (tužka v řádku hlavice; místnost jen čte) a okno, a u okna
   zaškrtne čipy **Zavře:**, které hlavice zavírá. Změny se sbírají v liště
@@ -166,7 +153,7 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
   v celém HA. Homecraft uložení odmítne, když má technik v topení
   rozpracované změny nebo se HA od posledního nasazení změnil; hlášku
   Homecraftu panel ukáže, jak je, a nic se neuloží napůl. Offline nebo
-  pozastavený Homecraft: **Uložit** je zakázané s vysvětlením. Doplněk
+  vypnuté spojení s Homecraftem: **Uložit** je zakázané s vysvětlením. Doplněk
   pustí jen `POST /api/heating/save` s názvy a hlavicemi okruhu, který
   Homecraft nahlásil (hlavice a okna toho okruhu, názvy do 100 znaků; název
   okruhu nesmí být prázdný, název hlavice nebo okna ano = vrátí se název
@@ -249,10 +236,11 @@ a dlaždice jdou pod sebe. Panel má světlý i tmavý vzhled podle systému.
 - **Spojení** (**Pro technika** → **Server**): adresa Homecraftu, čas posledního
   spojení, poslední chyba a tlačítko **Připojit znovu** (zkusí to hned, bez čekání;
   otevřené spojení ukončí a naváže znovu).
-- **Pozastavit Homecraft** (na **Domů** i v **Homecraft a bezpečnost**): dokud je zapnuto, doplněk odmítne každý požadavek
-  z Homecraftu chybou `paused` (Plan i Apply v Homecraftu skončí chybou)
-  a hned zavře všechna otevřená sezení Homecraftu do Home Assistantu. Spojení
-  s Homecraftem zůstává. Pauza přežije restart doplňku.
+- **Spojení s Homecraftem** (přepínač v **Homecraft a bezpečnost**): vypnuté =
+  doplněk odmítne každý požadavek z Homecraftu chybou `paused` (Plan i Apply
+  v Homecraftu skončí chybou) a hned zavře všechna otevřená sezení Homecraftu
+  do Home Assistantu. Samotné spojení zůstává navázané, takže zapnutí platí
+  hned. Nastavení přežije restart doplňku (`POST /api/pause`).
 - **Spárování**: během žádosti o spárování velký ověřovací kód s odznakem
   **Čeká na schválení v Homecraftu**; ověřovací kód je vždy i v **Spojení
   s Homecraftem**. Párovací kód s tlačítkem **Kopírovat** (záložní cesta) je
@@ -287,7 +275,7 @@ a dlaždice jdou pod sebe. Panel má světlý i tmavý vzhled podle systému.
   řádku: **Probíhá…**, **Hotovo** (zůstane do příští aktualizace seznamu z Homecraftu) nebo chyba
   s tlačítkem **Aktualizovat znovu**. Položku, kterou Homecraft nenabízí, nebo
   druhé kliknutí do 5 s Homecraft nenainstaluje a jen pošle aktuální seznam.
-  Pozastavený doplněk tlačítka zakáže a nic nepošle.
+  Při vypnutém spojení s Homecraftem jsou tlačítka zakázaná a nic se nepošle.
 - **Co máte od Homecraftu** (na **Domů**): co Homecraft nainstaloval do Home
   Assistantu, jen pro čtení. Řádek feature: název, instance, verze (a dostupná
   novější), čas posledního Apply, stav **běží** / **aktualizace čeká na
@@ -368,10 +356,11 @@ a dlaždice jdou pod sebe. Panel má světlý i tmavý vzhled podle systému.
   hlášení v jedné zprávě). Bez spojení s Homecraftem nebo při pauze doplněk
   události neodebírá a čekající hlášení zahodí, nic se neukládá na disk ani
   do logu. Nastavení přežije restart.
-- **Co Homecraft dělal** (audit): posledních 200 operací, filtr **Vše** /
-  **Odmítnuté**. Řádek: čas, operace česky (např. „Ovládal zařízení
+- **Co Homecraft dělal** (audit): posledních 200 operací po 20 na stránku
+  (**Novější** / **Starší**; `GET /api/audit?offset=&limit=&refused=1`), filtr
+  **Vše** / **Odmítnuté** s počty. Řádek: čas, operace česky (např. „Ovládal zařízení
   climate.set_temperature“, „Zapsal soubor“), pod ní cíl a výsledek
-  **provedeno** / **odmítnuto doplňkem** / **pozastaveno** / chyba (trvání
+  **provedeno** / **odmítnuto doplňkem** / **spojení vypnuto** / chyba (trvání
   v nápovědě výsledku).
   Cíl je typ příkazu WebSocketu, metoda a cesta HTTP nebo cesta souboru,
   u odeslané zprávy s chybovými hlášeními (`errors.report`) jen počet hlášení a jejich kódy,
@@ -427,7 +416,7 @@ nich nedostanou žádný příkaz. Senzor bran se překresluje jednou za minutu,
 proto úloha na pozadí nejdéle 3 minuty čeká, než v něm uvedené hlavice budou
 (chybějící senzor nebo nedostupný HA se v té době bere jako „ještě ne“).
 Hlavice, která se neobjeví, má v `trv.status` vlastní řádek `failed` s chybou.
-Úloha běží na pozadí, průběh vrací `trv.status`; pozastavení doplňku
+Úloha běží na pozadí, průběh vrací `trv.status`; vypnutí spojení s Homecraftem
 rozběhnutou úlohu nezastaví, jen nedovolí novou.
 
 Integrace z Marketplace / HACS: doplněk smí přečíst seznam repozitářů
@@ -680,7 +669,7 @@ dosah na Home Assistant. Nic nemění.
 
 ## Odpojení
 
-- Na chvíli: **Pozastavit Homecraft** v panelu.
+- Na chvíli: vypni **Spojení s Homecraftem** v panelu (Homecraft a bezpečnost).
 - Úplně: zruš spárování v Homecraftu, nebo doplněk odinstaluj (smaže se
   i jeho identita, token a audit v `/data`).
 

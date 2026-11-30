@@ -1,8 +1,8 @@
 """Live house state for the panel's Domů tab (#47) and Topení tab (#48):
-heating from HA's states, read only, plus the five helpers of a circuit the
-owner sets (set_helper, #48). The circuits (valves, windows) come from Homecraft's features.report
-(homecraftcz/homecraft#945); everything live is read from HA as the add-on:
-`GET /api/states` once per request, the entity registry (for the battery
+heating from HA's states, read only (helpers, mode and schedules are set on
+the circuit's heating card in HA). The circuits (valves, windows) come from
+Homecraft's features.report (homecraftcz/homecraft#945); everything live is
+read from HA as the add-on: `GET /api/states` once per request, the entity registry (for the battery
 entity on a valve's or window sensor's device) over WS, cached ENTITY_TTL s."""
 
 import logging
@@ -200,103 +200,8 @@ async def heating_summary(circuits: list) -> dict:
     return summarize(circuits, *await _live())
 
 
-# The owner's helpers of a circuit (#48): key -> (entity prefix, service, data
-# field, check). Ranges and options as the heating library defines the helpers.
-TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?")
-SLUG = re.compile(r"[a-z0-9_]{1,100}")
-
-
-def _in_range(low: float, high: float, step: float):
-    def check(value: object) -> float:
-        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
-        # The range first: it also refuses NaN, inf and a huge int (which
-        # math.isfinite or float() would raise OverflowError on).
-        if not ok or not low <= value <= high:
-            raise ValueError(f"a number {low:g}–{high:g}")
-        if abs((value - low) / step - round((value - low) / step)) > 1e-9:
-            raise ValueError(f"a step of {step:g}")
-        return float(value)
-
-    return check
-
-
-def _rule(value: object) -> str:
-    if value not in ("weather", "time"):
-        raise ValueError("weather or time")
-    return value
-
-
-def _time(value: object) -> str:
-    if not isinstance(value, str) or not TIME.fullmatch(value):
-        raise ValueError("a time HH:MM")
-    return value[:5] + ":00"
-
-
-HELPERS = {
-    "window_reminder": (
-        "input_number.heating_window_reminder_",
-        "input_number/set_value",
-        "value",
-        _in_range(0, 120, 5),
-    ),
-    "weather_threshold": (
-        "input_number.heating_weather_threshold_",
-        "input_number/set_value",
-        "value",
-        _in_range(5, 25, 0.5),
-    ),
-    "auto_rule": (
-        "input_select.heating_auto_rule_",
-        "input_select/select_option",
-        "option",
-        _rule,
-    ),
-    "time_from": (
-        "input_datetime.heating_time_from_",
-        "input_datetime/set_datetime",
-        "time",
-        _time,
-    ),
-    "time_to": ("input_datetime.heating_time_to_", "input_datetime/set_datetime", "time", _time),
-}
+SLUG = re.compile(r"[a-z0-9_]{1,100}")  # a circuit's object ID
 PHASES = ("fast", "run", "overrun", "closed")  # heating.jinja heating_valves(); else normal
-
-
-def helper_call(instance: str, key: str, value: object) -> tuple[str, dict]:
-    """(service path, service data) for one helper; ValueError on a key outside
-    HELPERS or a value outside its range."""
-    if key not in HELPERS:
-        raise ValueError(f"key: one of {', '.join(HELPERS)}")
-    # An object ID only: HA reads "a, b" in entity_id as two entities.
-    if not SLUG.fullmatch(instance):
-        raise ValueError("circuit: not an object ID")
-    prefix, service, field, check = HELPERS[key]
-    return service, {"entity_id": prefix + instance, field: check(value)}
-
-
-async def set_helper(instance: str, key: str, value: object) -> dict:
-    """Calls the helper's service over HA's REST API as the add-on; returns the
-    service data. ValueError on bad input, LookupError when HA has no such
-    helper (a service call on a missing entity succeeds doing nothing),
-    policy.OpError when HA refuses or does not answer. The caller checks that
-    `instance` is a reported circuit."""
-    service, data = helper_call(instance, key, value)
-    headers = {"Authorization": f"Bearer {settings.SUPERVISOR_TOKEN}"}
-    try:
-        async with aiohttp.ClientSession(headers=headers, timeout=selfcheck.TIMEOUT) as http:
-            async with http.get(f"{settings.CORE_HTTP_URL}/api/states/{data['entity_id']}") as r:
-                if r.status == 404:
-                    raise LookupError(data["entity_id"])
-                if r.status != 200:
-                    raise policy.OpError("ha_failed", f"/api/states: HTTP {r.status}")
-            async with http.post(
-                f"{settings.CORE_HTTP_URL}/api/services/{service}", json=data
-            ) as r:
-                if r.status != 200:
-                    raise policy.OpError("ha_failed", f"{service}: HTTP {r.status}")
-    except (aiohttp.ClientError, TimeoutError) as e:
-        raise policy.OpError("ha_unreachable", type(e).__name__) from None
-    return data
 
 
 def _local_path(url: object) -> str:
@@ -320,19 +225,10 @@ def _since(state: dict) -> float | None:
         return None
 
 
-def _helper_value(key: str, state: dict) -> object:
-    value = state.get("state")
-    if HELPERS[key][2] == "value":
-        return _num(value)
-    if key == "auto_rule":
-        return value if value in ("weather", "time") else None
-    return value[:5] if isinstance(value, str) and TIME.fullmatch(value) else None
-
-
 def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> dict:
     """One circuit for Topení: summarize()'s circuit plus each valve's room
     (<room> of climate.<room>_valve) and phase, each window's open-since and
-    the valves it closes, the owner's helpers, the mode and the boiler."""
+    the valves it closes and the boiler."""
     instance = circuit["instance"]
     [c] = summarize([circuit], states, devices)["heating"]["circuits"]
     attrs = (states.get(f"sensor.heating_valves_{instance}") or {}).get("attributes")
@@ -389,20 +285,13 @@ def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> d
         )
     attrs = (states.get(f"binary_sensor.heating_state_{instance}") or {}).get("attributes")
     url = _local_path(attrs.get("url") if isinstance(attrs, dict) else None)
-    weather_ok = (states.get(f"binary_sensor.heating_weather_ok_{instance}") or {}).get("state")
     return {
         **c,
         "title": _name(circuit.get("title")),
         "heading": _name(circuit.get("heading")),
         "dashboard_url": url or "/lovelace",
-        "helpers": {
-            key: _helper_value(key, states.get(prefix + instance) or {})
-            for key, (prefix, *_) in HELPERS.items()
-        },
         # None: an older heating without room thermometers (no "rooms" in the report)
         "rooms": rooms if "rooms" in circuit else None,
-        "mode": (states.get(f"input_select.heating_mode_{instance}") or {}).get("state"),
-        "weather_ok": {"on": True, "off": False}.get(weather_ok),
         "outdoor": _outdoor(states),
         "boiler": {
             "relay": (states.get(f"switch.boiler_{instance}") or {}).get("state"),

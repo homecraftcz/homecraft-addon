@@ -155,8 +155,18 @@ async def _status(request: web.Request) -> web.Response:
     )
 
 
+AUDIT_PAGE = 20  # the panel's page; the add-on keeps audit.MAXLEN entries
+
+
 async def _audit(request: web.Request) -> web.Response:
-    return web.json_response(audit.recent())
+    """A page of the audit: `?offset=` (0), `?limit=` (AUDIT_PAGE, at most
+    audit.MAXLEN), `?refused=1` only the refused ones."""
+    try:
+        offset = max(0, int(request.query.get("offset", 0)))
+        limit = min(max(1, int(request.query.get("limit", AUDIT_PAGE))), audit.MAXLEN)
+    except ValueError:
+        raise web.HTTPBadRequest(text="offset, limit: numbers") from None
+    return web.json_response(audit.page(offset, limit, request.query.get("refused") == "1"))
 
 
 async def _json_field(request: web.Request, name: str, kind: type) -> object:
@@ -210,7 +220,7 @@ async def _pause(request: web.Request) -> web.Response:
     paused = await _json_field(request, "paused", bool)
     state.save_paused(paused)
     await request.app[CLIENT].set_paused(paused)
-    logger.info("Homecraft %s v panelu", "pozastaven" if paused else "znovu povolen")
+    logger.info("Spojení s Homecraftem %s v panelu", "vypnuto" if paused else "zapnuto")
     return web.json_response({"ok": True, "paused": paused})
 
 
@@ -330,7 +340,7 @@ async def _updates(request: web.Request) -> web.Response:
 
 UPDATE_ERRORS = {
     "offline": "Connector není připojený",
-    "paused": "Homecraft je pozastavený",
+    "paused": "Spojení s Homecraftem je vypnuté",
 }
 
 
@@ -405,42 +415,6 @@ async def _heating(request: web.Request) -> web.Response:
         return web.json_response(
             {"ok": False, "error": f"Home Assistant neodpověděl ({e.code})"}, status=502
         )
-
-
-async def _heating_helper(request: web.Request) -> web.Response:
-    """Sets one of the five owner helpers of a reported circuit (#48): only
-    house.HELPERS, range-checked; never another entity or service."""
-    instance = await _json_field(request, "circuit", str)
-    key = await _json_field(request, "key", str)
-    value = await _json_field(request, "value", object)
-    if _circuit(instance) is None:
-        return web.json_response({"ok": False, "error": "Okruh není v souhrnu"}, status=400)
-    # The audit names the circuit and the key, never the value (audit.py: no payloads).
-    target = f"{instance} {key}"
-    try:
-        data = await house.set_helper(instance, key, value)
-    except ValueError as e:
-        return web.json_response({"ok": False, "error": f"Neplatná hodnota: {e}"}, status=400)
-    except LookupError as e:
-        audit.record("panel.helper", target, False, "not_found")
-        logger.warning("Helper %s v HA chybí", e)
-        return web.json_response(
-            {
-                "ok": False,
-                "error": "Tohle nastavení v Home Assistantu chybí; technik ho doplní Apply",
-            },
-            status=409,
-        )
-    except policy.OpError as e:
-        audit.record("panel.helper", target, False, e.code)
-        logger.warning("Nastavení %s selhalo: %s %s", target, e.code, e.message)
-        return web.json_response(
-            {"ok": False, "error": f"Home Assistant neodpověděl ({e.code})"}, status=502
-        )
-    value = next(v for k, v in data.items() if k != "entity_id")
-    audit.record("panel.helper", target, True)
-    logger.info("V panelu nastaveno %s = %s", data["entity_id"], value)
-    return web.json_response({"ok": True, "value": value})
 
 
 NAME_MAX = 100  # Homecraft's limit for a circuit, valve or window name
@@ -536,7 +510,7 @@ HUB_BUSY = "Too many requests in flight"
 BUSY = "Homecraft je teď zaneprázdněný, zkuste to za chvíli."
 SAVE_ERRORS = {
     "offline": "Homecraft není připojený, změny teď nejde uložit.",
-    "paused": "Homecraft je pozastavený, změny teď nejde uložit.",
+    "paused": "Spojení s Homecraftem je vypnuté, změny teď nejde uložit.",
     "unknown": ("Spojení se přerušilo, nevíme, jestli se změna uložila – zkontrolujte za chvíli."),
     "unknown_op": "Tahle verze Homecraftu ukládání z panelu neumí.",
     "busy": BUSY,
@@ -636,7 +610,7 @@ CHANGE_ID_MAX = 32
 HA_USER_MAX = 64
 ADVISE_ERRORS = {
     "offline": "Homecraft není připojený, analýzu teď nejde spustit.",
-    "paused": "Homecraft je pozastavený, analýzu teď nejde spustit.",
+    "paused": "Spojení s Homecraftem je vypnuté, analýzu teď nejde spustit.",
     "unknown": "Homecraft neodpověděl včas, zkuste analýzu za chvíli znovu.",
     "unknown_op": "Tahle verze Homecraftu doporučení neumí.",
     "not_paired": "Doplněk není spárovaný s Homecraftem.",
@@ -645,7 +619,7 @@ ADVISE_ERRORS = {
 APPLY_ERRORS = {
     **ADVISE_ERRORS,
     "offline": "Homecraft není připojený, návrh teď nejde použít.",
-    "paused": "Homecraft je pozastavený, návrh teď nejde použít.",
+    "paused": "Spojení s Homecraftem je vypnuté, návrh teď nejde použít.",
     "unknown": "Spojení se přerušilo, nevíme, jestli se návrh použil – spusťte analýzu znovu.",
     "stale": "Návrh vypršel, spusťte analýzu znovu.",
 }
@@ -725,13 +699,12 @@ async def _heating_advice_apply(request: web.Request) -> web.Response:
 # Homecraft validates the profile; the panel checks only shape and sizes.
 HOUSEHOLD = "household"  # the audit target of the profile requests
 HOUSEHOLD_MAX = 32 * 1024  # bytes of the profile's JSON
-NOTES_MAX = 1000
 ROOMS_MAX = 100
 FINDING_ID_MAX = 32
 REASON_MAX = 200
 HOUSEHOLD_GET_ERRORS = {
     "offline": "Homecraft není připojený, profil domácnosti teď nejde načíst.",
-    "paused": "Homecraft je pozastavený, profil domácnosti teď nejde načíst.",
+    "paused": "Spojení s Homecraftem je vypnuté, profil domácnosti teď nejde načíst.",
     "unknown": "Homecraft neodpověděl včas, zkuste to za chvíli znovu.",
     "unknown_op": "Tahle verze Homecraftu profil domácnosti neumí.",
     "not_paired": "Doplněk není spárovaný s Homecraftem.",
@@ -740,31 +713,28 @@ HOUSEHOLD_GET_ERRORS = {
 HOUSEHOLD_ERRORS = {
     **HOUSEHOLD_GET_ERRORS,
     "offline": "Homecraft není připojený, profil domácnosti teď nejde uložit.",
-    "paused": "Homecraft je pozastavený, profil domácnosti teď nejde uložit.",
+    "paused": "Spojení s Homecraftem je vypnuté, profil domácnosti teď nejde uložit.",
     "unknown": "Spojení se přerušilo, nevíme, jestli se změna uložila – načtěte profil znovu.",
 }
 DECLINE_ERRORS = {
     **HOUSEHOLD_ERRORS,
     "offline": "Homecraft není připojený, návrh teď nejde odmítnout.",
-    "paused": "Homecraft je pozastavený, návrh teď nejde odmítnout.",
+    "paused": "Spojení s Homecraftem je vypnuté, návrh teď nejde odmítnout.",
     "unknown": "Spojení se přerušilo, nevíme, jestli se návrh odmítl – spusťte analýzu znovu.",
     "stale": "Návrh vypršel, spusťte analýzu znovu.",
 }
 
 
 def _household_payload(request: web.Request, body: object) -> tuple[dict, str]:
-    """`{"household": {...}}`: an object of at most HOUSEHOLD_MAX bytes, notes
-    and rooms within their limits; `declined` is not sent (Homecraft ignores
-    it). ValueError."""
+    """`{"household": {...}}`: an object of at most HOUSEHOLD_MAX bytes, rooms
+    within their limit; the answers are Homecraft's questionnaire's, which
+    Homecraft checks. `declined` is not sent (Homecraft ignores it). ValueError."""
     profile = body.get("household") if isinstance(body, dict) else None
     if not isinstance(profile, dict):
         raise ValueError("household: an object")
     profile = {k: v for k, v in profile.items() if k != "declined"}
     if len(json.dumps(profile, ensure_ascii=False).encode()) > HOUSEHOLD_MAX:
         raise ValueError(f"household: at most {HOUSEHOLD_MAX // 1024} KiB")
-    notes = profile.get("notes", "")
-    if not isinstance(notes, str) or len(notes) > NOTES_MAX:
-        raise ValueError(f"notes: text of at most {NOTES_MAX} characters")
     rooms = profile.get("rooms", {})
     if not isinstance(rooms, dict) or len(rooms) > ROOMS_MAX:
         raise ValueError(f"rooms: at most {ROOMS_MAX} valves")
@@ -868,7 +838,7 @@ async def _remote_qr(request: web.Request) -> web.Response:
 
 REQUEST_ERRORS = {
     "offline": "Homecraft není připojený, žádost teď nejde odeslat.",
-    "paused": "Homecraft je pozastavený, žádost teď nejde odeslat.",
+    "paused": "Spojení s Homecraftem je vypnuté, žádost teď nejde odeslat.",
     "unknown": "Spojení se přerušilo, nevíme, jestli žádost dorazila – zkuste to za chvíli.",
     "unknown_op": "Tahle verze Homecraftu žádost z panelu neumí.",
     "not_paired": "Doplněk není spárovaný s Homecraftem.",
@@ -990,7 +960,6 @@ def make_app(client: Client, pairing_code: str, verification_code: str) -> web.A
     app.router.add_get("/api/features", _features)
     app.router.add_get("/api/house", _house)
     app.router.add_get("/api/heating", _heating)
-    app.router.add_post("/api/heating/helper", _heating_helper)
     app.router.add_post("/api/heating/save", _heating_save)
     app.router.add_get("/api/heating/candidates", _heating_candidates)
     app.router.add_post("/api/heating/advise", _heating_advise)

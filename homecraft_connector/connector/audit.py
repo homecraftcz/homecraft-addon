@@ -98,6 +98,20 @@ def recent() -> list[dict]:
     return list(reversed(_recent))
 
 
+def page(offset: int, limit: int, refused: bool = False) -> dict:
+    """One page of recent(), newest first (only the refused with `refused`),
+    with the totals the panel's filter and pager show."""
+    rows = recent()
+    bad = [e for e in rows if not e.get("ok")]
+    shown = bad if refused else rows
+    return {
+        "entries": shown[offset : offset + limit],
+        "total": len(shown),
+        "all": len(rows),
+        "refused": len(bad),
+    }
+
+
 def summary(since: float) -> dict:
     """Operations since `since` for the overview tile. Counts only what is in
     memory: `capped` says the last MAXLEN all fall in the window, so there may

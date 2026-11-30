@@ -103,8 +103,7 @@ def test_no_ha_user_without_the_header(run_panel, agent, monkeypatch):
         ("/api/household", {}),
         ("/api/household", {"household": []}),
         ("/api/household", ["x"]),
-        ("/api/household", {"household": {"notes": "x" * 1001}}),
-        ("/api/household", {"household": {"notes": 5}}),
+        # the answers (notes too) are Homecraft's questionnaire's: Homecraft checks them
         ("/api/household", {"household": {"rooms": []}}),
         ("/api/household", {"household": {"rooms": {f"climate.v{i}": {} for i in range(101)}}}),
         ("/api/household", {"household": {"occupants": {"x": "y" * 33000}}}),
