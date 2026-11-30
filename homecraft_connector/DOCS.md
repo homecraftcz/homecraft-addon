@@ -225,7 +225,8 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
 - **Zařízení v síti**: seznam síťových zařízení, viz níže.
 - **Homecraft a bezpečnost**: spárování (jen během žádosti o spárování),
   **Co Homecraft dělal**, **Spojení s Homecraftem** (stav, online od,
-  ověřovací kód, pauza, **Posílat chyby technikovi**) a sbalená sekce
+  ověřovací kód, přepínač spojení, **Posílat chybová hlášení bez osobních
+  údajů**) a sbalená sekce
   **Pro technika** (přístupový token, token správce HA, server s **Připojit
   znovu**, párovací kód, verze doplňku). Chybí-li přístupový token nebo token
   správce HA, sekce **Pro technika** se po otevření panelu rozbalí sama.
@@ -313,8 +314,14 @@ a dlaždice jdou pod sebe. Panel má světlý i tmavý vzhled podle systému.
   `network_devices.get`, v auditu **Síť (feature …)**), změnit ho nesmí;
   jen jednou do něj přenese svá dřívější zařízení (`network_devices.import`).
   Počet zařízení je i na dlaždici na **Domů**.
-- **Posílat chyby technikovi** (v **Homecraft a bezpečnost**, ve výchozím
-  stavu vypnuto): přepínač je souhlas zákazníka. Dokud je vypnutý,
+- **Posílat chybová hlášení bez osobních údajů** (v **Homecraft a
+  bezpečnost**, ve výchozím stavu vypnuto): přepínač je souhlas zákazníka.
+  Hlášení slouží k vylepšování Homecraftu a technikovi k opravě chyb v domě
+  (zůstávají přiřazená k domu). Před odesláním je doplněk anonymizuje
+  (`errors.anonymize`): ID entity zařízení nahradí druhem (`climate.*`;
+  automatizace a skripty Homecraftu zůstanou), oblast vynechá, ve zprávě
+  nahradí ID entit druhem a části v uvozovkách `…` a ve stopě nechá jen
+  čísla a kódy (entity jako druh, jiný text `…`). Dokud je vypnutý,
   doplněk v Home Assistantu žádné události neodebírá. Zapnutý odebírá
   `homecraft_error` (chyby z Node-RED) a `system_log_event` úrovně `ERROR`
   a `CRITICAL`, ale jen z automatizací a skriptů Homecraftu: logger
@@ -349,7 +356,7 @@ a dlaždice jdou pod sebe. Panel má světlý i tmavý vzhled podle systému.
   nemění, kdo to nechce, doplní `recorder: exclude: event_types:
   [system_log_event]` (odběr doplňku to neovlivní). Posílají se jen pole
   z pevného seznamu v kódu doplňku (feature, verze, druh, kód, zdroj, uzel,
-  entita, oblast, okruh, zpráva do 500 znaků, stopa rozhodnutí nejvýš 50
+  druh entity, okruh, zpráva do 500 znaků, stopa rozhodnutí nejvýš 50
   plochých záznamů a 12 kB), ostatní se zahodí. Stejná chyba odejde hned
   a pak nejvýš jednou za 10 minut jako jedno hlášení s počtem výskytů.
   Homecraftu jde zprávou `errors.report` po stávajícím spojení (nejvýš 20

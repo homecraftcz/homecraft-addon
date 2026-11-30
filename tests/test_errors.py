@@ -275,7 +275,7 @@ def test_forwarder_needs_consent_and_connection(agent):
                 {
                     "kind": "domain",
                     "code": "c",
-                    "entity_id": "climate.x",
+                    "entity_id": "climate.*",  # anonymize()
                     "feature": "unknown",
                     "count": 1,
                     "first_seen": "2026-11-23T05:30:10+00:00",
@@ -448,3 +448,29 @@ def test_forwarder_attributes_logs_by_config_id(agent, monkeypatch, tmp_path):
     assert [(r["entity_id"], r["feature"]) for r in reports] == [
         ("automation.heating_window_open_2", "heating")
     ]
+
+
+def test_anonymize_takes_out_what_names_the_household():
+    report = {
+        "feature": "heating", "kind": "domain", "code": "valve_failed", "node_id": "n1",
+        "entity_id": "climate.babicka_valve", "area_id": "pokoj_babicky",
+        "circuit": "heating_circuit_1",
+        "message": "Hlavice climate.babicka_valve ('Babička') nedosáhla 21.5 °C",
+        "trace": [{"step": "command", "valve": "climate.babicka_valve", "name": "Pokoj babičky",
+                   "target": 21.5, "phase": "run", "at": "2026-11-30T10:00:00+00:00", "ok": True}],
+    }  # fmt: skip
+    got = errors.anonymize(report)
+    assert "area_id" not in got and got["entity_id"] == "climate.*"
+    assert got["message"] == "Hlavice climate.* (…) nedosáhla 21.5 °C"
+    at = "2026-11-30T10:00:00+00:00"
+    assert got["trace"] == [{"step": "command", "valve": "climate.*", "name": "…",
+                             "target": 21.5, "phase": "run", "at": at, "ok": True}]  # fmt: skip
+    assert (got["code"], got["circuit"], got["node_id"]) == (
+        "valve_failed",
+        "heating_circuit_1",
+        "n1",
+    )
+    # Homecraft's own automation (a log report) stays named: it holds no personal data
+    own = {"kind": "log", "code": "x", "entity_id": "automation.heating_plans_sweep_c1"}
+    assert errors.anonymize(own)["entity_id"] == "automation.heating_plans_sweep_c1"
+    assert report["entity_id"] == "climate.babicka_valve"  # the input is not changed

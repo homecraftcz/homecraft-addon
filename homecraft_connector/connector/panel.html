@@ -702,12 +702,15 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
             <input type="checkbox" class="sw" id="linkOn" role="switch">
           </div>
           <div class="field">
-            <div class="fl"><label class="lbl" for="errorReports">Posílat chyby technikovi</label>
-              <p class="help">Jen chyby automatizací a skriptů od Homecraftu a z Node-RED, ne vaše vlastní.</p>
+            <div class="fl"><label class="lbl" for="errorReports">Posílat chybová hlášení bez osobních údajů</label>
+              <p class="help">Pomůžou nám Homecraft vylepšovat a technikovi opravit chyby u vás. Jen chyby automatizací Homecraftu, ne vaše vlastní.</p>
               <details class="more"><summary>Co se posílá</summary>
                 <p>Jen chyby automatizací a skriptů Homecraftu a chyby z Node-RED
-                  (<code>homecraft_error</code>), jen povolená pole: feature, verze, kód, uzel, entita,
-                  oblast, okruh, zpráva a stopa rozhodnutí. Stejná chyba nejvýš jednou za 10 minut.
+                  (<code>homecraft_error</code>), jen povolená pole: funkce, verze, kód chyby, uzel, okruh,
+                  zpráva a stopa rozhodnutí. Před odesláním doplněk odstraní, co by vás mohlo
+                  identifikovat: místo zařízení jen jeho druh (<code>climate.*</code>), žádné oblasti,
+                  ze zprávy a stopy názvy a texty (zůstanou čísla a kódy). Hlášení je přiřazené
+                  k vašemu domu, aby ho technik mohl dohledat. Stejná chyba nejvýš jednou za 10 minut.
                   Bez připojení nebo při pauze se hlášení zahodí. Vlastní automatizace a skripty se neposílají nikdy.
                   Chyby z logu HA zapne doplněk souborem <code>packages/homecraft_system_log.yaml</code>
                   (<code>system_log: fire_event: true</code>). Recorder ukládá každé varování a chybu HA

@@ -14,6 +14,11 @@
 - improved: Topení bez podzáložky **Kdy topit** a bez připomenutí otevřeného
   okna: pravidlo Počasí, časy a připomenutí se nastavují na kartě topení
   v HA. Panel už helpery okruhu nemění (`/api/heating/helper` zrušeno).
+- improved: **Posílat chyby technikovi** se jmenuje **Posílat chybová
+  hlášení bez osobních údajů**. Doplněk před odesláním hlášení anonymizuje:
+  místo zařízení jen jeho druh (`climate.*`), bez oblasti, ze zprávy a stopy
+  rozhodnutí odstraní názvy a texty (zůstanou čísla a kódy). Hlášení dál
+  patří k domu, aby je technik mohl dohledat.
 - fix: Plamen v kroužku okruhu, který topí, je uprostřed (CSS třída stránky
   Topení měnila zarovnání kroužku).
 

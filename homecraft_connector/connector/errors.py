@@ -1,5 +1,6 @@
 """Error reports of Homecraft's automations to Homecraft (#31), with the
-customer's consent (panel switch, off by default).
+customer's consent (panel switch, off by default), without personal data:
+anonymize() takes out what names the household before anything is sent.
 
 The add-on subscribes in HA to `homecraft_error` (Node-RED, homecraft#857) and
 `system_log_event` (only ERROR/CRITICAL of Homecraft's automations and scripts),
@@ -99,6 +100,47 @@ def clean(data: object) -> dict | None:
     if trace := _trace(data.get("trace")):
         report["trace"] = trace
     return report
+
+
+# An entity ID anywhere in a text; a quoted part ('…', "…", „…“) is a name or a value.
+ENTITY_IN_TEXT = re.compile(r"\b([a-z_]+)\.[a-z0-9_]+\b")
+QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"|„[^“]*“")
+# a trace value that is a code, a number-like value or a timestamp, never a name
+CODE = re.compile(r"[a-z0-9_.:+-]{1,64}|\d{4}-\d\d-\d\d[T ][0-9:.+Z-]{1,40}")
+OWN_DOMAINS = ("automation", "script")  # Homecraft's own (from_log): no personal data
+HIDDEN = "…"
+
+
+def _scrub(text: str) -> str:
+    """Names out of a text: an entity ID becomes its domain (`climate.*`), a
+    quoted part `…`."""
+    return ENTITY_IN_TEXT.sub(lambda m: m.group(1) + ".*", QUOTED.sub(HIDDEN, text))
+
+
+def _value(value: object) -> object:
+    """A trace value without personal data: numbers and codes stay, an entity
+    ID becomes its domain, any other text (a name) `…`."""
+    if not isinstance(value, str):
+        return value
+    if ENTITY_IN_TEXT.fullmatch(value):
+        return value.split(".", 1)[0] + ".*"
+    return value if CODE.fullmatch(value) else HIDDEN
+
+
+def anonymize(report: dict) -> dict:
+    """The report without what names the household (consent: "bez osobních
+    údajů"): a device's entity ID as its domain, no area, names out of the
+    message and the trace. Homecraft's own automation / script IDs, the
+    feature, version, code, node, circuit and numbers stay."""
+    out = {k: v for k, v in report.items() if k != "area_id"}
+    eid = out.get("entity_id")
+    if isinstance(eid, str) and eid.split(".", 1)[0] not in OWN_DOMAINS:
+        out["entity_id"] = eid.split(".", 1)[0] + ".*"
+    if isinstance(out.get("message"), str):
+        out["message"] = _scrub(out["message"])
+    if isinstance(out.get("trace"), list):
+        out["trace"] = [{k: _value(v) for k, v in e.items()} for e in out["trace"]]
+    return out
 
 
 def _labelled(key: object, domain: str) -> bool:
@@ -309,7 +351,7 @@ class Forwarder:
         else:
             return
         if report is not None:
-            self.dedup.add(report, wall)
+            self.dedup.add(anonymize(report), wall)
 
     async def flush(self, now: float) -> None:
         if not self.active():
