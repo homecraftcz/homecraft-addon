@@ -33,7 +33,9 @@ LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 TAILNET = re.compile(rf"(?:{LABEL}\.)+ts\.net")
 
 NODE_TTL = 600.0  # Tailscale's own view, read again after this (a failure too)
-_node: dict = {"at": None, "data": None}
+NODE_TIMEOUT = 15.0  # the whole read: session and GET
+_node: dict = {"at": None, "key": None, "data": None}
+_node_lock = asyncio.Lock()  # one read at a time (the tab and its QR code ask together)
 
 # host -> (checked at, result); host -> the probe in flight
 _certs: dict[str, tuple[float, dict | None]] = {}
@@ -149,39 +151,60 @@ async def _ingress_session(http: aiohttp.ClientSession, token: str) -> str | Non
     return session if isinstance(session, str) else None
 
 
-async def _tailscale_node(http: aiohttp.ClientSession, addon: dict) -> dict | None:
+async def _tailscale_node(
+    http: aiohttp.ClientSession, addon: dict, force: bool = False
+) -> dict | None:
     """{device, tailnet} as the Tailscale add-on itself sees them (its web
     UI's GET /api/data through ingress); None without the admin token, a
-    running add-on or an answer. Cached NODE_TTL, a failure too."""
-    at = _node["at"]
-    if at is not None and time.monotonic() - at < NODE_TTL:
-        return _node["data"]
-    data = None
+    running add-on or an answer. Cached NODE_TTL, a failure too, per token
+    and ingress URL (a token saved meanwhile reads again); `force` reads now."""
     token, entry = ha_token.load(), addon.get("ingress_url")
+    key = (token, entry)
+    async with _node_lock:
+        at = _node["at"]
+        if (
+            not force
+            and _node["key"] == key
+            and at is not None
+            and time.monotonic() - at < NODE_TTL
+        ):
+            return _node["data"]
+        node = await _read_node(http, token, entry)
+        _node.update(at=time.monotonic(), key=key, data=node)
+        return node
+
+
+async def _read_node(http: aiohttp.ClientSession, token: str | None, entry: object) -> dict | None:
+    data = None
     if token and isinstance(entry, str) and entry.startswith("/api/hassio_ingress/"):
         try:
-            if session := await _ingress_session(http, token):
-                async with http.get(
-                    f"{settings.HA_URL}{entry.rstrip('/')}/api/data",
-                    cookies={"ingress_session": session},
-                    timeout=SUPERVISOR_TIMEOUT,
-                ) as r:
-                    data = await r.json(content_type=None) if r.status == 200 else None
+            async with asyncio.timeout(NODE_TIMEOUT):
+                data = await _get_node(http, token, entry)
         except Exception as e:  # the guide works without it: the reported tailnet
             logger.debug("Tailscale web nepřečten: %s", type(e).__name__)
-            data = None
-    node = None
-    if isinstance(data, dict):
-        # TailnetName is the MagicDNS name (tailXXXX.ts.net), DomainName the display name
-        tailnet = str(data.get("TailnetName") or "").strip().lower().rstrip(".")
-        device = str(data.get("DeviceName") or "").strip().lower()
-        if TAILNET.fullmatch(tailnet) and re.fullmatch(LABEL, device):
-            node = {"device": device, "tailnet": tailnet}
-    _node.update(at=time.monotonic(), data=node)
-    return node
+    if not isinstance(data, dict):
+        return None
+    # TailnetName is the MagicDNS name (tailXXXX.ts.net), DomainName the display name
+    tailnet = str(data.get("TailnetName") or "").strip().lower().rstrip(".")
+    device = str(data.get("DeviceName") or "").strip().lower()
+    if TAILNET.fullmatch(tailnet) and re.fullmatch(LABEL, device):
+        return {"device": device, "tailnet": tailnet}
+    return None
 
 
-async def address() -> dict:
+async def _get_node(http: aiohttp.ClientSession, token: str, entry: str) -> object:
+    session = await _ingress_session(http, token)
+    if not session:
+        return None
+    async with http.get(
+        f"{settings.HA_URL}{entry.rstrip('/')}/api/data",
+        cookies={"ingress_session": session},
+        timeout=SUPERVISOR_TIMEOUT,
+    ) as r:
+        return await r.json(content_type=None) if r.status == 200 else None
+
+
+async def address(force: bool = False) -> dict:
     """The house address and what it rests on. `enabled` = the Tailscale
     add-on is installed (whoever installed it); `fqdn` is "" until the tailnet
     is known and while the add-on does not serve HTTPS."""
@@ -199,7 +222,7 @@ async def address() -> dict:
                 "hostname"
             )
             if addon.get("state") == "started":
-                node = await _tailscale_node(http, addon)
+                node = await _tailscale_node(http, addon, force)
     hostname = node["device"] if node else machine_name(host)
     tailnet = node["tailnet"] if node else str(ts.get("tailnet") or "").strip().lower().rstrip(".")
     tailnet = tailnet if TAILNET.fullmatch(tailnet) else ""
@@ -237,7 +260,7 @@ def _certificate(result: dict | None) -> dict | None:
 async def status(force: bool = False) -> dict:
     """The tab's data. The certificate is the cached one; `cert_pending` says a
     probe runs (`force`: Zkontrolovat starts one whatever the cache)."""
-    a = await address()
+    a = await address(force)
     report, addon, fqdn, enabled = a["report"], a["addon"], a["fqdn"], a["enabled"]
     result, pending = cert(fqdn, force) if fqdn else (None, False)
     subnet = a["settings"].get("subnet")

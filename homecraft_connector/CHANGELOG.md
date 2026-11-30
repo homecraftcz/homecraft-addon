@@ -15,9 +15,10 @@
   okna: pravidlo Počasí, časy a připomenutí se nastavují na kartě topení
   v HA. Panel už helpery okruhu nemění (`/api/heating/helper` zrušeno).
 - improved: **Posílat chyby technikovi** se jmenuje **Posílat chybová
-  hlášení bez osobních údajů**. Doplněk před odesláním hlášení anonymizuje:
-  místo zařízení jen jeho druh (`climate.*`), bez oblasti, ze zprávy a stopy
-  rozhodnutí odstraní názvy a texty (zůstanou čísla a kódy). Hlášení dál
+  hlášení bez osobních údajů**. Doplněk před odesláním hlášení anonymizuje
+  podle bílých listin: místo zařízení jen jeho druh (`climate.*`), bez
+  oblasti, ze zprávy jen typ chyby, ve stopě rozhodnutí jen čísla, časy
+  a kódy. Hlášení dál
   patří k domu, aby je technik mohl dohledat.
 - improved: **Vzdálený přístup** je návod, jak přidat další telefon nebo
   počítač. Zapnutý je, kdykoli je v HA doplněk Tailscale, a údaje bere z něj:

@@ -319,10 +319,13 @@ a dlaždice jdou pod sebe. Panel má světlý i tmavý vzhled podle systému.
   bezpečnost**, ve výchozím stavu vypnuto): přepínač je souhlas zákazníka.
   Hlášení slouží k vylepšování Homecraftu a technikovi k opravě chyb v domě
   (zůstávají přiřazená k domu). Před odesláním je doplněk anonymizuje
-  (`errors.anonymize`): ID entity zařízení nahradí druhem (`climate.*`;
-  automatizace a skripty Homecraftu zůstanou), oblast vynechá, ve zprávě
-  nahradí ID entit druhem a části v uvozovkách `…` a ve stopě nechá jen
-  čísla a kódy (entity jako druh, jiný text `…`). Dokud je vypnutý,
+  (`errors.anonymize`) podle bílých listin: ID entity zařízení nahradí
+  druhem (`climate.*`; automatizace a skripty Homecraftu z logu HA
+  zůstanou), oblast vynechá, ze zprávy pošle jen typ chyby (např.
+  `TimeoutError`, jinak nic) a ve stopě nechá jen čísla, ano/ne, časy, druhy
+  entit a kódy u klíčů `step`, `phase`, `reason`, `action`, `mode`, `rule`,
+  `kind`, `result`, `code`; jiný text je `…`. Stejná chyba různých zařízení
+  se tím sloučí do jednoho hlášení. Dokud je vypnutý,
   doplněk v Home Assistantu žádné události neodebírá. Zapnutý odebírá
   `homecraft_error` (chyby z Node-RED) a `system_log_event` úrovně `ERROR`
   a `CRITICAL`, ale jen z automatizací a skriptů Homecraftu: logger
@@ -357,7 +360,7 @@ a dlaždice jdou pod sebe. Panel má světlý i tmavý vzhled podle systému.
   nemění, kdo to nechce, doplní `recorder: exclude: event_types:
   [system_log_event]` (odběr doplňku to neovlivní). Posílají se jen pole
   z pevného seznamu v kódu doplňku (feature, verze, druh, kód, zdroj, uzel,
-  druh entity, okruh, zpráva do 500 znaků, stopa rozhodnutí nejvýš 50
+  druh entity, okruh, typ chyby, stopa rozhodnutí nejvýš 50
   plochých záznamů a 12 kB), ostatní se zahodí. Stejná chyba odejde hned
   a pak nejvýš jednou za 10 minut jako jedno hlášení s počtem výskytů.
   Homecraftu jde zprávou `errors.report` po stávajícím spojení (nejvýš 20

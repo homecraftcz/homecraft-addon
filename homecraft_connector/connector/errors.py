@@ -102,44 +102,55 @@ def clean(data: object) -> dict | None:
     return report
 
 
-# An entity ID anywhere in a text; a quoted part ('…', "…", „…“) is a name or a value.
-ENTITY_IN_TEXT = re.compile(r"\b([a-z_]+)\.[a-z0-9_]+\b")
-QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"|„[^“]*“")
-# a trace value that is a code, a number-like value or a timestamp, never a name
-CODE = re.compile(r"[a-z0-9_.:+-]{1,64}|\d{4}-\d\d-\d\d[T ][0-9:.+Z-]{1,40}")
+# Allowlists, not denylists: a value goes out only when it cannot name the household.
+ENTITY_ID = re.compile(r"([a-z_]+)\.[a-z0-9_]+")
+# trace keys whose values are Homecraft's own codes (the flows' decision words)
+CODE_KEYS = frozenset(
+    {"step", "phase", "reason", "action", "mode", "rule", "kind", "result", "code"}
+)
+CODE = re.compile(r"[a-z0-9_]{1,40}")
+TIME = re.compile(r"\d{4}-\d\d-\d\d[T ][0-9:.+Z-]{1,40}")
+ERROR_TYPE = re.compile(r"\b([A-Z][A-Za-z]*(?:Error|Exception|Timeout))\b")
 OWN_DOMAINS = ("automation", "script")  # Homecraft's own (from_log): no personal data
 HIDDEN = "…"
 
 
-def _scrub(text: str) -> str:
-    """Names out of a text: an entity ID becomes its domain (`climate.*`), a
-    quoted part `…`."""
-    return ENTITY_IN_TEXT.sub(lambda m: m.group(1) + ".*", QUOTED.sub(HIDDEN, text))
-
-
-def _value(value: object) -> object:
-    """A trace value without personal data: numbers and codes stay, an entity
-    ID becomes its domain, any other text (a name) `…`."""
-    if not isinstance(value, str):
+def _value(key: str, value: object) -> object:
+    """A trace value without personal data: numbers and true / false stay, an
+    entity ID becomes its domain, a time stays, a code only under CODE_KEYS;
+    any other text (a name, an address) `…`."""
+    if value is None or isinstance(value, bool | int | float):
         return value
-    if ENTITY_IN_TEXT.fullmatch(value):
-        return value.split(".", 1)[0] + ".*"
-    return value if CODE.fullmatch(value) else HIDDEN
+    if not isinstance(value, str):
+        return HIDDEN
+    if m := ENTITY_ID.fullmatch(value):
+        return m.group(1) + ".*"
+    if TIME.fullmatch(value) or (key in CODE_KEYS and CODE.fullmatch(value)):
+        return value
+    return HIDDEN
 
 
 def anonymize(report: dict) -> dict:
-    """The report without what names the household (consent: "bez osobních
-    údajů"): a device's entity ID as its domain, no area, names out of the
-    message and the trace. Homecraft's own automation / script IDs, the
-    feature, version, code, node, circuit and numbers stay."""
-    out = {k: v for k, v in report.items() if k != "area_id"}
+    """The report without what could name the household (consent: "bez
+    osobních údajů"), by allowlists: a device's entity ID as its domain (an
+    automation / script of Homecraft's own, from the HA log, stays), no area,
+    of the message only the error type (UndefinedError…), trace values as
+    _value. Feature, version, code, source, node and circuit are Homecraft's
+    own (its packages and flows), already known to it."""
+    out = {k: v for k, v in report.items() if k not in ("area_id", "message")}
     eid = out.get("entity_id")
-    if isinstance(eid, str) and eid.split(".", 1)[0] not in OWN_DOMAINS:
-        out["entity_id"] = eid.split(".", 1)[0] + ".*"
-    if isinstance(out.get("message"), str):
-        out["message"] = _scrub(out["message"])
+    if isinstance(eid, str):
+        m = ENTITY_ID.fullmatch(eid)
+        own = report.get("kind") == "log" and m is not None and m.group(1) in OWN_DOMAINS
+        if not own:
+            if m:
+                out["entity_id"] = m.group(1) + ".*"
+            else:
+                out.pop("entity_id")
+    if isinstance(report.get("message"), str) and (m := ERROR_TYPE.search(report["message"])):
+        out["message"] = m.group(1)
     if isinstance(out.get("trace"), list):
-        out["trace"] = [{k: _value(v) for k, v in e.items()} for e in out["trace"]]
+        out["trace"] = [{k: _value(k, v) for k, v in e.items()} for e in out["trace"]]
     return out
 
 

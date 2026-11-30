@@ -61,7 +61,7 @@ def test_the_addon_without_the_feature_is_on(supervisor, monkeypatch):
     """Tailscale installed by anyone: the guide shows; the tailnet from the add-on."""
     supervisor[INFO] = {**ADDON, "ingress_url": "/api/hassio_ingress/tok/"}
 
-    async def node(http, addon):
+    async def node(http, addon, force=False):
         assert addon["ingress_url"] == "/api/hassio_ingress/tok/"
         return {"device": "dum", "tailnet": "tail9.ts.net"}
 
@@ -368,7 +368,7 @@ def test_tailscale_node_reads_its_web_ui(monkeypatch):
         return first, again
 
     monkeypatch.setattr(remote, "_ingress_session", session)
-    monkeypatch.setattr(remote, "_node", {"at": None, "data": None})
+    monkeypatch.setattr(remote, "_node", {"at": None, "key": None, "data": None})
     ha_token.save("admin-token")
     first, again = asyncio.run(scenario())
     assert first == again == {"device": "dum", "tailnet": "tail9.ts.net"}
@@ -377,9 +377,13 @@ def test_tailscale_node_reads_its_web_ui(monkeypatch):
         "cookie": "sess1",
         "path": "/api/hassio_ingress/tok/api/data",
     }
+    # a token saved meanwhile (another key) reads again at once, not after NODE_TTL
+    ha_token.save("other-token")
+    asyncio.run(scenario())
+    assert seen["token"] == "other-token"
     # no admin token: nobody asked, the report's tailnet stands
     ha_token.clear()
-    monkeypatch.setattr(remote, "_node", {"at": None, "data": None})
+    monkeypatch.setattr(remote, "_node", {"at": None, "key": None, "data": None})
     assert (
         asyncio.run(remote._tailscale_node(None, {"ingress_url": "/api/hassio_ingress/t/"})) is None
     )

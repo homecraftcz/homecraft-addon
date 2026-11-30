@@ -705,10 +705,10 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
               <details class="more"><summary>Co se posílá</summary>
                 <p>Jen chyby automatizací a skriptů Homecraftu a chyby z Node-RED
                   (<code>homecraft_error</code>), jen povolená pole: funkce, verze, kód chyby, uzel, okruh,
-                  zpráva a stopa rozhodnutí. Před odesláním doplněk odstraní, co by vás mohlo
-                  identifikovat: místo zařízení jen jeho druh (<code>climate.*</code>), žádné oblasti,
-                  ze zprávy a stopy názvy a texty (zůstanou čísla a kódy). Hlášení je přiřazené
-                  k vašemu domu, aby ho technik mohl dohledat. Stejná chyba nejvýš jednou za 10 minut.
+                  typ chyby a stopa rozhodnutí. Názvy, texty ani adresy se neposílají: místo zařízení
+                  jen jeho druh (<code>climate.*</code>), žádné oblasti, ze zprávy jen typ chyby
+                  (např. <code>TimeoutError</code>), ve stopě jen čísla, časy a kódy rozhodnutí. Hlášení je
+                  přiřazené k vašemu domu, aby ho technik mohl dohledat. Stejná chyba nejvýš jednou za 10 minut.
                   Bez připojení nebo při pauze se hlášení zahodí. Vlastní automatizace a skripty se neposílají nikdy.
                   Chyby z logu HA zapne doplněk souborem <code>packages/homecraft_system_log.yaml</code>
                   (<code>system_log: fire_event: true</code>). Recorder ukládá každé varování a chybu HA
@@ -1293,7 +1293,7 @@ function renderRemote() {
       : "Adresu domu zjistí panel z doplňku Tailscale, jakmile technik uloží token správce HA (Homecraft a bezpečnost › Pro technika).")
     : "HTTPS adresa není zapnutá, technik zapne proxy v doplňku Tailscale.";
   $("raNoUrl").className = r.https ? "help" : "alert warn";
-  $("raChecked").textContent = (r.source === "tailscale" ? "Z doplňku Tailscale" : "Z Homecraftu") + (remoteCheckedAt
+  $("raChecked").textContent = ({ tailscale: "Z doplňku Tailscale", homecraft: "Tailnet z Homecraftu" }[r.source] || "Z doplňku Tailscale") + (remoteCheckedAt
     ? " · zkontrolováno " + remoteCheckedAt.toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" }) : "");
   raField("raTailnet", r.tailnet || null);
   raField("raHost", r.hostname, [("Doplněk Tailscale " + r.addon.version).trim(), ADDON_STATE[r.addon.state] || r.addon.state]
