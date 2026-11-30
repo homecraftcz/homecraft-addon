@@ -275,7 +275,7 @@ def test_forwarder_needs_consent_and_connection(agent):
                 {
                     "kind": "domain",
                     "code": "c",
-                    "entity_id": "climate.x",
+                    "entity_id": "climate.*",  # anonymize()
                     "feature": "unknown",
                     "count": 1,
                     "first_seen": "2026-11-23T05:30:10+00:00",
@@ -448,3 +448,40 @@ def test_forwarder_attributes_logs_by_config_id(agent, monkeypatch, tmp_path):
     assert [(r["entity_id"], r["feature"]) for r in reports] == [
         ("automation.heating_window_open_2", "heating")
     ]
+
+
+def test_anonymize_takes_out_what_names_the_household():
+    report = {
+        "feature": "heating", "kind": "domain", "code": "valve_failed", "node_id": "n1",
+        "entity_id": "climate.babicka_valve", "area_id": "pokoj_babicky",
+        "circuit": "heating_circuit_1",
+        "message": "Hlavice Obývák Karel ('Babička') neodpovídá: TimeoutError po 30 s",
+        "trace": [{"step": "command", "valve": "climate.babicka_valve", "name": "Pokoj babičky",
+                   "person": "karel", "room": "obyvak", "ip": "192.168.1.10",
+                   "host": "karel-iphone.tail12.ts.net", "target": 21.5, "phase": "run",
+                   "at": "2026-11-30T10:00:00+00:00", "ok": True, "extra": None}],
+    }  # fmt: skip
+    got = errors.anonymize(report)
+    assert "area_id" not in got and got["entity_id"] == "climate.*"
+    assert got["message"] == "TimeoutError"  # only the error type, never the text
+    at = "2026-11-30T10:00:00+00:00"
+    assert got["trace"] == [{"step": "command", "valve": "climate.*", "name": "…", "person": "…",
+                             "room": "…", "ip": "…", "host": "…", "target": 21.5, "phase": "run",
+                             "at": at, "ok": True, "extra": None}]  # fmt: skip
+    assert (got["code"], got["circuit"], got["node_id"]) == (
+        "valve_failed",
+        "heating_circuit_1",
+        "n1",
+    )
+    # Homecraft's own automation from the HA log stays named; from Node-RED it is a domain
+    own = {"kind": "log", "code": "x", "entity_id": "automation.heating_plans_sweep_c1"}
+    assert errors.anonymize(own)["entity_id"] == "automation.heating_plans_sweep_c1"
+    flow = {"kind": "domain", "code": "x", "entity_id": "automation.vecerka_u_karla"}
+    assert errors.anonymize(flow)["entity_id"] == "automation.*"
+    assert "entity_id" not in errors.anonymize(
+        {"kind": "domain", "code": "x", "entity_id": "karel"}
+    )
+    assert "message" not in errors.anonymize(
+        {"kind": "log", "code": "x", "message": "Karel zapomněl"}
+    )
+    assert report["entity_id"] == "climate.babicka_valve"  # the input is not changed

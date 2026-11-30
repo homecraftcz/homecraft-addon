@@ -31,7 +31,7 @@ def test_page_and_status(run_panel):
         return page.status, await page.text(), page.headers, await status.json()
 
     code, html, headers, status = run_panel(scenario)
-    assert code == 200 and "Pozastavit Homecraft" in html
+    assert code == 200 and "Spojení s Homecraftem" in html
     assert "default-src 'none'" in headers["Content-Security-Policy"]
     assert headers["Cache-Control"] == "no-store"
     assert status["pairing_code"] == "CODE"
@@ -138,7 +138,7 @@ def test_updates_list_and_run(run_panel, agent, monkeypatch):
     assert no_nonce == 403 and ok == 200 and ok_body == {"ok": True}
     assert errs == [
         (409, "Connector není připojený"),
-        (409, "Homecraft je pozastavený"),
+        (409, "Spojení s Homecraftem je vypnuté"),
         (400, "Položka není v seznamu"),
         (409, "Connector není připojený"),
     ]
@@ -200,7 +200,7 @@ def test_error_reports_switch(run_panel, agent, monkeypatch):
 
     fresh, page, no_csrf, bad, on, body, after_on, off = run_panel(scenario)
     assert fresh["error_reports"] is False and fresh["system_log"] == {"state": "off"}
-    assert "Posílat chyby technikovi" in page and 'id="systemLogRestart"' in page
+    assert "Posílat chybová hlášení bez osobních údajů" in page and 'id="systemLogRestart"' in page
     assert (no_csrf, bad, on) == (403, 400, 200)
     assert body == {
         "ok": True,

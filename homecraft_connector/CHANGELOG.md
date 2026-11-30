@@ -1,5 +1,34 @@
 # Changelog
 
+## Nevydáno
+
+- improved: **Co Homecraft dělal** ukazuje 20 posledních operací a další po
+  stránkách (**Novější** / **Starší**). Panel už nestahuje celý audit při každém
+  obnovení (`GET /api/audit?offset=&limit=&refused=1`).
+- improved: **Pozastavit Homecraft** se jmenuje **Spojení s Homecraftem**
+  (zapnuto / vypnuto) a je jen v **Homecraft a bezpečnost**, ne i na **Domů**.
+  Chování je stejné: vypnuté spojení odmítne každý požadavek Homecraftu.
+- improved: **Domácnost** je dotazník, který posílá Homecraft
+  (homecraftcz/homecraft#1025): panel vykreslí otázky, jak přijdou, takže
+  nová otázka nepotřebuje novou verzi doplňku.
+- improved: Topení bez podzáložky **Kdy topit** a bez připomenutí otevřeného
+  okna: pravidlo Počasí, časy a připomenutí se nastavují na kartě topení
+  v HA. Panel už helpery okruhu nemění (`/api/heating/helper` zrušeno).
+- improved: **Posílat chyby technikovi** se jmenuje **Posílat chybová
+  hlášení bez osobních údajů**. Doplněk před odesláním hlášení anonymizuje
+  podle bílých listin: místo zařízení jen jeho druh (`climate.*`), bez
+  oblasti, ze zprávy jen typ chyby, ve stopě rozhodnutí jen čísla, časy
+  a kódy. Hlášení dál
+  patří k domu, aby je technik mohl dohledat.
+- improved: **Vzdálený přístup** je návod, jak přidat další telefon nebo
+  počítač. Zapnutý je, kdykoli je v HA doplněk Tailscale, a údaje bere z něj:
+  název zařízení a tailnet z jeho webového rozhraní přes ingress (s tokenem
+  správce HA), jinak z Homecraftu. Tlačítko **Požádat technika o zapnutí**
+  je pryč (`/api/remote/request` zrušeno): jen zapsalo pruh u projektu
+  v Homecraftu a technikovi nic nepřišlo.
+- fix: Plamen v kroužku okruhu, který topí, je uprostřed (CSS třída stránky
+  Topení měnila zarovnání kroužku).
+
 ## 0.32.0
 
 - new: `trv.sync` umí nastavit jen vybrané hlavice (`valves`), např. nově

@@ -1,5 +1,6 @@
 """Error reports of Homecraft's automations to Homecraft (#31), with the
-customer's consent (panel switch, off by default).
+customer's consent (panel switch, off by default), without personal data:
+anonymize() takes out what names the household before anything is sent.
 
 The add-on subscribes in HA to `homecraft_error` (Node-RED, homecraft#857) and
 `system_log_event` (only ERROR/CRITICAL of Homecraft's automations and scripts),
@@ -99,6 +100,58 @@ def clean(data: object) -> dict | None:
     if trace := _trace(data.get("trace")):
         report["trace"] = trace
     return report
+
+
+# Allowlists, not denylists: a value goes out only when it cannot name the household.
+ENTITY_ID = re.compile(r"([a-z_]+)\.[a-z0-9_]+")
+# trace keys whose values are Homecraft's own codes (the flows' decision words)
+CODE_KEYS = frozenset(
+    {"step", "phase", "reason", "action", "mode", "rule", "kind", "result", "code"}
+)
+CODE = re.compile(r"[a-z0-9_]{1,40}")
+TIME = re.compile(r"\d{4}-\d\d-\d\d[T ][0-9:.+Z-]{1,40}")
+ERROR_TYPE = re.compile(r"\b([A-Z][A-Za-z]*(?:Error|Exception|Timeout))\b")
+OWN_DOMAINS = ("automation", "script")  # Homecraft's own (from_log): no personal data
+HIDDEN = "…"
+
+
+def _value(key: str, value: object) -> object:
+    """A trace value without personal data: numbers and true / false stay, an
+    entity ID becomes its domain, a time stays, a code only under CODE_KEYS;
+    any other text (a name, an address) `…`."""
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    if not isinstance(value, str):
+        return HIDDEN
+    if m := ENTITY_ID.fullmatch(value):
+        return m.group(1) + ".*"
+    if TIME.fullmatch(value) or (key in CODE_KEYS and CODE.fullmatch(value)):
+        return value
+    return HIDDEN
+
+
+def anonymize(report: dict) -> dict:
+    """The report without what could name the household (consent: "bez
+    osobních údajů"), by allowlists: a device's entity ID as its domain (an
+    automation / script of Homecraft's own, from the HA log, stays), no area,
+    of the message only the error type (UndefinedError…), trace values as
+    _value. Feature, version, code, source, node and circuit are Homecraft's
+    own (its packages and flows), already known to it."""
+    out = {k: v for k, v in report.items() if k not in ("area_id", "message")}
+    eid = out.get("entity_id")
+    if isinstance(eid, str):
+        m = ENTITY_ID.fullmatch(eid)
+        own = report.get("kind") == "log" and m is not None and m.group(1) in OWN_DOMAINS
+        if not own:
+            if m:
+                out["entity_id"] = m.group(1) + ".*"
+            else:
+                out.pop("entity_id")
+    if isinstance(report.get("message"), str) and (m := ERROR_TYPE.search(report["message"])):
+        out["message"] = m.group(1)
+    if isinstance(out.get("trace"), list):
+        out["trace"] = [{k: _value(k, v) for k, v in e.items()} for e in out["trace"]]
+    return out
 
 
 def _labelled(key: object, domain: str) -> bool:
@@ -309,7 +362,7 @@ class Forwarder:
         else:
             return
         if report is not None:
-            self.dedup.add(report, wall)
+            self.dedup.add(anonymize(report), wall)
 
     async def flush(self, now: float) -> None:
         if not self.active():

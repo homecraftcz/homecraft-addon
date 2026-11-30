@@ -186,7 +186,7 @@ dialog input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--hfb
 .prof input { flex: none; margin-top: 2px; }
 .prof .muted { font-size: 12px; }
 /* Topení (#48) */
-.heat { grid-template-columns: 260px minmax(0, 1fr); align-items: start; }
+.heatgrid { grid-template-columns: 260px minmax(0, 1fr); align-items: start; }
 .side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .h { font-size: 13px; font-weight: 600; margin: 0; }
 .stack.sm { gap: 12px; }
@@ -198,7 +198,7 @@ dialog input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--hfb
 .circ .m { font-size: 12px; color: var(--hfb-text-2); }
 .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--hfb-fill); border-radius: 12px; }
 .seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.seg.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.seg.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .seg.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .seg button { min-height: 36px; padding: 0 6px; background: transparent; box-shadow: none; color: var(--hfb-text-2); font-weight: 500; }
 .seg button[aria-selected="true"], .seg button[aria-pressed="true"] { background: var(--hfb-card); color: var(--hfb-text);
@@ -273,7 +273,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
 .qr { width: 132px; height: 132px; border-radius: 12px; background: #fff; flex: none; }
 @media (max-width: 760px) {
   main { padding: 16px 16px 32px; gap: 14px; }
-  .split, .home, .heat, .halves { grid-template-columns: minmax(0, 1fr); }
+  .split, .home, .heatgrid, .halves { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: minmax(0, 1fr); }
   /* Phone: icons only, the current tab keeps its label (visually hidden ones stay for screen readers). */
   .nav a:not([aria-current="page"]) .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -284,7 +284,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
   .top .short { display: inline; }
   .tr { grid-template-columns: minmax(0, 1fr) auto; }
   .tr .when { grid-column: 1 / -1; }
-  .seg.six { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .seg.five { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 [hidden] { display: none !important; }
@@ -364,14 +364,6 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
         <a class="sb sf" href="#security" style="align-self:flex-start"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>Co Homecraft dělal</a>
       </section>
 
-      <section class="card" aria-labelledby="pauseH">
-        <div class="hd" style="flex-wrap:nowrap"><span class="dot"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></span>
-          <div class="grow"><h2 class="t" id="pauseH">Pozastavit Homecraft</h2><div class="s">Dům běží dál, Homecraft nic nezmění.</div></div>
-          <input type="checkbox" class="sw" id="paused" role="switch" aria-labelledby="pauseH"></div>
-        <p class="help">Doplněk odmítne každý požadavek z Homecraftu. Otevřená sezení do Home Assistantu se hned
-          zavřou, spojení s Homecraftem zůstává. Nastavení přežije restart doplňku.</p>
-        <div id="pauseMsg" class="msg"></div>
-      </section>
       </div>
     </div>
 
@@ -394,7 +386,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
     <h2 class="t">Topení</h2>
     <p class="help" id="heatEmptyText">Topení vám zatím nenainstaloval Homecraft, nebo o něm doplněk ještě neví (souhrn pošle Homecraft po připojení a po každém Apply).</p>
   </section>
-  <div class="grid heat" id="heatMain" hidden>
+  <div class="grid heatgrid" id="heatMain" hidden>
     <div class="side">
       <h2 class="h">Okruhy</h2>
       <div class="side" id="circList"></div>
@@ -412,10 +404,9 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
           <p class="help">Název se přepíše v celém Home Assistantu: na kartě topení, v notifikacích i v historii.</p></div>
         <input id="circName" maxlength="100" autocomplete="off" data-fk="circName">
       </div>
-      <div class="seg six" role="tablist" aria-label="Nastavení okruhu" id="subTabs">
+      <div class="seg five" role="tablist" aria-label="Nastavení okruhu" id="subTabs">
         <button type="button" role="tab" data-sub="valves">Hlavice</button>
         <button type="button" role="tab" data-sub="windows">Okna</button>
-        <button type="button" role="tab" data-sub="rule">Kdy topit</button>
         <button type="button" role="tab" data-sub="boiler">Kotel</button>
         <button type="button" role="tab" data-sub="advice">Doporučení</button>
         <button type="button" role="tab" data-sub="household">Domácnost</button>
@@ -435,32 +426,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
         <div class="rows" id="windowRows"></div>
         <p class="help" id="windowEmpty">Okruh nemá žádné okenní čidlo.</p>
         <div id="windowAdd"></div>
-        <div class="field">
-          <div class="fl"><label class="lbl" for="hWindowReminder">Připomenout otevřené okno po</label>
-            <p class="help">0 = nikdy. Notifikace přijde do telefonů z kanálu Topení.</p></div>
-          <input type="number" class="num" id="hWindowReminder" data-key="window_reminder" min="0" max="120" step="5" inputmode="numeric">
-          <span class="unit">min</span>
-        </div>
         <p class="help">Nové okenní čidlo musí být spárované v Home Assistantu. Tady ho přidáte do okruhu a určíte, které hlavice okno zavře.</p>
-      </div>
-      <div class="stack sm" data-sub="rule" role="tabpanel">
-        <div class="alert" id="ruleNow" role="status"></div>
-        <h3 class="h">Režim Počasí se řídí</h3>
-        <div class="seg two" role="group" aria-label="Pravidlo režimu Počasí">
-          <button type="button" data-rule="weather">Venkovní teplotou</button>
-          <button type="button" data-rule="time">Časem</button>
-        </div>
-        <div class="field" id="ruleWeather">
-          <div class="fl"><label class="lbl" for="hThreshold">Topit, když je venku pod</label><p class="help">Krok 0,5 °C</p></div>
-          <input type="number" class="num" id="hThreshold" data-key="weather_threshold" min="5" max="25" step="0.5" inputmode="decimal">
-          <span class="unit">°C</span>
-        </div>
-        <div class="field" id="ruleTime">
-          <div class="fl"><span class="lbl">Topit jen v čase</span><p class="help">Přes půlnoc funguje (např. 22:00–06:00).</p></div>
-          <label class="tm">od <input type="time" id="hTimeFrom" data-key="time_from"></label>
-          <label class="tm">do <input type="time" id="hTimeTo" data-key="time_to"></label>
-        </div>
-        <p class="help">V režimu Zapnuto topí kotel podle hlavic vždy, ve Vypnuto nikdy. Režim přepnete na kartě topení.</p>
       </div>
       <div class="stack sm" data-sub="boiler" role="tabpanel">
         <div class="alert info" role="note"><div class="grow">Kotel nastavuje technik. Špatné hodnoty můžou kotel zbytečně zapínat a vypínat a zkracovat mu život.</div></div>
@@ -482,13 +448,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
         <div id="hhMsg" class="msg" role="status"></div>
         <div class="btns" hidden><button type="button" class="sf" id="hhRetry">Zkusit znovu</button></div>
         <div class="stack sm" id="hhForm" hidden>
-          <h3 class="h">Kdo tu žije</h3>
-          <div class="occ" id="hhOccupants"></div>
-          <h3 class="h" id="hhStyleH">Styl topení</h3>
-          <div class="seg three" role="group" aria-labelledby="hhStyleH" id="hhStyle"></div>
-          <label class="f" for="hhNotes">Poznámky pro poradce
-            <textarea id="hhNotes" rows="3" maxlength="1000"></textarea></label>
-          <div class="help" id="hhNotesCount" aria-live="polite"></div>
+          <div class="stack sm" id="hhQuestions"></div>
           <h3 class="h">Hlavice</h3>
           <div class="scroll"><table id="hhValves">
             <thead><tr><th>Hlavice</th><th>Okruh</th><th>Min °C</th><th>Max °C</th><th>Neměnit</th><th>Poznámka</th></tr></thead>
@@ -501,7 +461,6 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
           <p class="help" id="hhDeclinedEmpty">Žádné. Návrh odmítnete v Doporučení tlačítkem Nechci.</p>
         </div>
       </div>
-      <div id="helperMsg" class="msg" role="status"></div>
       <div id="saveMsg" class="msg" role="status"></div>
       <div class="bar" id="saveBar" role="region" aria-label="Neuložené změny" hidden>
         <div class="grow"><b id="saveCount"></b> <span id="saveWhat"></span><div class="s2" id="saveNote"></div></div>
@@ -521,9 +480,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
       <div class="tile"><div class="l">Co se nainstaluje</div><div class="v">Doplněk Tailscale</div><div class="c">o nastavení se postará Homecraft</div></div>
       <div class="tile"><div class="l">Jak dlouho</div><div class="v">asi 10 minut</div><div class="c">technik vás provede krok za krokem</div></div>
     </div>
-    <p class="help">Vzdálený přístup zapíná technik. Požádejte ho, ozve se vám.</p>
-    <div class="btns"><button type="button" class="primary" id="raRequest">Požádat technika o zapnutí</button><span class="pill ok dotted" id="raRequested" hidden></span></div>
-    <div class="msg" id="raMsg" role="status"></div>
+    <p class="help">V tomto Home Assistantu zatím není doplněk Tailscale. Vzdálený přístup nastaví technik; jakmile doplněk poběží, najdete tady adresu domu a návod, jak přidat telefon.</p>
   </section>
   <section class="card" id="raOn" aria-labelledby="raOnH" hidden>
     <div class="hd"><span class="dot okd"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><div class="grow"><h2 class="t" id="raOnH">Vzdálený přístup je zapnutý</h2><div class="s">Home Assistant otevřete odkudkoli ze zařízení přihlášeného do vašeho Tailscale.</div></div><span class="pill ok dotted" id="raPill">Dostupné zvenku</span></div>
@@ -719,6 +676,12 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
         </div>
         <div class="tbl" id="audit"></div>
         <p id="auditEmpty" class="help">Zatím žádné operace.</p>
+        <div id="auditMsg" class="msg" role="status"></div>
+        <div class="btns" id="auditPager" hidden>
+          <button type="button" class="sf" id="auditNewer">Novější</button>
+          <span class="help" id="auditRange" aria-live="polite"></span>
+          <button type="button" class="sf" id="auditOlder">Starší</button>
+        </div>
       </section>
 
       <div class="stack">
@@ -731,18 +694,21 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
               <div class="c" id="pendingBadge" hidden>Čeká na schválení v Homecraftu</div></div>
           </div>
           <div class="field">
-            <div class="fl"><label class="lbl" for="paused2">Pozastavit Homecraft</label>
-              <p class="help">Homecraft nic nezmění ani nepřečte. Dům běží dál.</p>
-              <div id="pause2Msg" class="msg"></div></div>
-            <input type="checkbox" class="sw" id="paused2" role="switch">
+            <div class="fl"><label class="lbl" for="linkOn">Spojení s Homecraftem</label>
+              <p class="help">Vypnuté: Homecraft do domu nic nezmění ani nepřečte a otevřená sezení se zavřou. Dům běží dál normálně, spojení zapnete zase tady.</p>
+              <div id="linkMsg" class="msg"></div></div>
+            <input type="checkbox" class="sw" id="linkOn" role="switch">
           </div>
           <div class="field">
-            <div class="fl"><label class="lbl" for="errorReports">Posílat chyby technikovi</label>
-              <p class="help">Jen chyby automatizací a skriptů od Homecraftu a z Node-RED, ne vaše vlastní.</p>
+            <div class="fl"><label class="lbl" for="errorReports">Posílat chybová hlášení bez osobních údajů</label>
+              <p class="help">Pomůžou nám Homecraft vylepšovat a technikovi opravit chyby u vás. Jen chyby automatizací Homecraftu, ne vaše vlastní.</p>
               <details class="more"><summary>Co se posílá</summary>
                 <p>Jen chyby automatizací a skriptů Homecraftu a chyby z Node-RED
-                  (<code>homecraft_error</code>), jen povolená pole: feature, verze, kód, uzel, entita,
-                  oblast, okruh, zpráva a stopa rozhodnutí. Stejná chyba nejvýš jednou za 10 minut.
+                  (<code>homecraft_error</code>), jen povolená pole: funkce, verze, kód chyby, uzel, okruh,
+                  typ chyby a stopa rozhodnutí. Názvy, texty ani adresy se neposílají: místo zařízení
+                  jen jeho druh (<code>climate.*</code>), žádné oblasti, ze zprávy jen typ chyby
+                  (např. <code>TimeoutError</code>), ve stopě jen čísla, časy a kódy rozhodnutí. Hlášení je
+                  přiřazené k vašemu domu, aby ho technik mohl dohledat. Stejná chyba nejvýš jednou za 10 minut.
                   Bez připojení nebo při pauze se hlášení zahodí. Vlastní automatizace a skripty se neposílají nikdy.
                   Chyby z logu HA zapne doplněk souborem <code>packages/homecraft_system_log.yaml</code>
                   (<code>system_log: fire_event: true</code>). Recorder ukládá každé varování a chybu HA
@@ -908,13 +874,13 @@ async function refreshStatus() {
   $("haName").textContent = s.ha_name || "";
   $("haNameSep").hidden = !s.ha_name;
   $("version").textContent = s.version;
-  const [connText, connCls] = s.paused ? ["Pozastaveno", "warn"] : s.connected ? ["Online", "ok"] : ["Odpojeno", "bad"];
+  const [connText, connCls] = s.paused ? ["Spojení vypnuto", "warn"] : s.connected ? ["Online", "ok"] : ["Odpojeno", "bad"];
   $("conn").textContent = connText;
   $("connSub").textContent = s.connected ? "" : s.last_error || "Připojuji…";
   $("connSince").textContent = s.connected && s.last_connected ? "Online od " + fmtTime(s.last_connected) : "";
   $("connDot").className = "dot" + (s.connected && !s.paused ? " okd" : "");
-  $("headConnLong").textContent = s.paused ? "Homecraft pozastaven" : s.connected ? "Připojeno k Homecraftu" : "Homecraft nedostupný";
-  $("headConnShort").textContent = s.paused ? "Pozastaveno" : s.connected ? "Připojeno" : "Nedostupný";
+  $("headConnLong").textContent = s.paused ? "Spojení s Homecraftem vypnuto" : s.connected ? "Připojeno k Homecraftu" : "Homecraft nedostupný";
+  $("headConnShort").textContent = s.paused ? "Vypnuto" : s.connected ? "Připojeno" : "Nedostupný";
   $("headConn").className = "pill dotted " + connCls;
   $("offlineBanner").hidden = s.connected;
   const [title, text] = !s.token_set
@@ -935,7 +901,7 @@ async function refreshStatus() {
   $("code").textContent = s.pairing_code;
   $("verification").textContent = $("verificationBig").textContent = s.verification_code;
   $("pendingBadge").hidden = $("pairCard").hidden = !s.pending_approval;
-  for (const id of ["paused", "paused2"]) if (document.activeElement !== $(id)) $(id).checked = s.paused;
+  if (document.activeElement !== $("linkOn")) $("linkOn").checked = !s.paused;
   if (document.activeElement !== $("errorReports")) $("errorReports").checked = s.error_reports;
   renderSystemLog(s.system_log || { state: "off" });
   $("tokenSet").hidden = !s.token_set || editingToken;
@@ -1019,16 +985,24 @@ function auditText(e) {
   return [e.op, t];
 }
 
-const RESULT = { paused: ["pozastaveno", "warn"], not_allowed: ["odmítnuto doplňkem", "bad"] };
-let auditRows = [];
+const RESULT = { paused: ["spojení vypnuto", "warn"], not_allowed: ["odmítnuto doplňkem", "bad"] };
+// The audit a page at a time (api/audit pages it): AUDIT_PAGE newest, Starší / Novější for more.
+const AUDIT_PAGE = 20;
+let auditPage = { entries: [], total: 0, all: 0, refused: 0 };
 let auditRefused = false;
+let auditOffset = 0;
 
 function renderAudit() {
-  const refused = auditRows.filter((e) => !e.ok);
-  $("auditRefused").textContent = "Odmítnuté " + refused.length;
+  $("auditAll").textContent = "Vše " + auditPage.all;
+  $("auditRefused").textContent = "Odmítnuté " + auditPage.refused;
   $("auditAll").setAttribute("aria-pressed", String(!auditRefused));
   $("auditRefused").setAttribute("aria-pressed", String(auditRefused));
-  const rows = auditRefused ? refused : auditRows;
+  const rows = auditPage.entries;
+  const end = auditOffset + rows.length;
+  $("auditPager").hidden = auditPage.total <= AUDIT_PAGE;
+  $("auditRange").textContent = rows.length ? (auditOffset + 1) + "–" + end + " z " + auditPage.total : "";
+  $("auditNewer").disabled = auditOffset === 0;
+  $("auditOlder").disabled = end >= auditPage.total;
   $("audit").replaceChildren(...rows.map((e) => {
     const tr = document.createElement("div");
     tr.className = "tr";
@@ -1057,12 +1031,28 @@ function renderAudit() {
   $("auditEmpty").textContent = auditRefused ? "Nic odmítnuto." : "Zatím žádné operace.";
 }
 
-async function refreshAudit() {
-  auditRows = await call("GET", "api/audit");
+let auditSeq = 0;  // the newest request wins: an older answer (another page / filter) is dropped
+async function refreshAudit(auto) {
+  if (auto && auditOffset > 0) return;  // an older page stays still while it is read
+  const seq = ++auditSeq;
+  const q = "?offset=" + auditOffset + "&limit=" + AUDIT_PAGE + (auditRefused ? "&refused=1" : "");
+  const got = await call("GET", "api/audit" + q);
+  if (seq !== auditSeq) return;
+  auditPage = got;
+  // the list got shorter than this page (older entries dropped): back to the newest
+  if (auditOffset && !auditPage.entries.length) { auditOffset = 0; return refreshAudit(); }
   renderAudit();
 }
-$("auditAll").onclick = () => { auditRefused = false; renderAudit(); };
-$("auditRefused").onclick = () => { auditRefused = true; renderAudit(); };
+const auditGo = (refused, offset) => {
+  auditRefused = refused;
+  auditOffset = offset;
+  show("auditMsg", "");
+  refreshAudit().catch((e) => show("auditMsg", "Audit se nepodařilo načíst: " + e.message, true));
+};
+$("auditAll").onclick = () => auditGo(false, 0);
+$("auditRefused").onclick = () => auditGo(true, 0);
+$("auditNewer").onclick = () => auditGo(auditRefused, Math.max(0, auditOffset - AUDIT_PAGE));
+$("auditOlder").onclick = () => auditGo(auditRefused, auditOffset + AUDIT_PAGE);
 
 const KINDS = { card: "Karta" };
 
@@ -1215,17 +1205,15 @@ function renderHouse() {
 function renderRemoteAndTech() {
   // An older report has no `id`: the name tells.
   const ts = feats.features.find((f) => f.id ? f.id === "tailscale" : /tailscale/i.test(f.name));
-  // "On" is the tab's rule (feature + add-on installed, /api/remote); until it loads, the feature.
+  // "On" is the tab's rule (the Tailscale add-on installed, /api/remote); until it loads, the feature.
   const on = remoteData ? remoteData.enabled : !!ts;
   const broken = on && ts && ts.status === "addon_error";
-  const requested = (remoteData && remoteData.requested_at) || feats.remote_access_requested_at;
   $("tRemote").textContent = !on ? "Vypnuto" : broken ? "Chyba doplňku" : "Zapnuto";
   $("tRemoteDot").className = "dot" + (on && !broken ? " okd" : "");
   const tailnet = on && !broken && (remoteData ? remoteData.tailnet : ts.settings && ts.settings.tailnet);
   $("tRemoteSub").textContent = broken ? ts.error || "Technik o chybě ví z Homecraftu"
     : on ? (tailnet || "Adresu doplní technik")
-    : requested ? "Požádáno " + fmtTime(requested)
-    : "Zapnete v záložce Vzdálený přístup";
+    : "Nastavuje technik";
   $("tRemoteSub").className = "meta" + (tailnet ? " mono" : "");
   $("techName").textContent = feats.technician ? feats.technician + " · Homecraft" : "Homecraft";
   const lc = feats.last_change;
@@ -1293,9 +1281,6 @@ function renderRemote() {
   if (!r) return;
   $("raOff").hidden = r.enabled;
   $("raOn").hidden = $("raGrid").hidden = !r.enabled;
-  $("raRequest").hidden = !!r.requested_at;
-  $("raRequested").hidden = !r.requested_at;
-  if (r.requested_at) $("raRequested").textContent = "Žádost odeslána " + fmtTime(r.requested_at);
   if (!r.enabled) return;
   const running = r.addon.state === "started";
   $("raPill").textContent = !running ? "Doplněk Tailscale neběží" : r.https ? "Dostupné zvenku" : "HTTPS adresa vypnutá";
@@ -1303,10 +1288,12 @@ function renderRemote() {
   $("raUrl").textContent = r.url;
   $("raAddr").hidden = !r.url;
   $("raNoUrl").hidden = !!r.url;
-  $("raNoUrl").textContent = r.https ? "Adresu domu doplní technik, jakmile v Homecraftu vyplní jméno tailnetu."
+  $("raNoUrl").textContent = r.https ? (r.ha_token
+      ? "Adresu domu se nepodařilo zjistit z doplňku Tailscale. Běží a je přihlášený?"
+      : "Adresu domu zjistí panel z doplňku Tailscale, jakmile technik uloží token správce HA (Homecraft a bezpečnost › Pro technika).")
     : "HTTPS adresa není zapnutá, technik zapne proxy v doplňku Tailscale.";
   $("raNoUrl").className = r.https ? "help" : "alert warn";
-  $("raChecked").textContent = "Nastavil Homecraft" + (remoteCheckedAt
+  $("raChecked").textContent = ({ tailscale: "Z doplňku Tailscale", homecraft: "Tailnet z Homecraftu" }[r.source] || "Z doplňku Tailscale") + (remoteCheckedAt
     ? " · zkontrolováno " + remoteCheckedAt.toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" }) : "");
   raField("raTailnet", r.tailnet || null);
   raField("raHost", r.hostname, [("Doplněk Tailscale " + r.addon.version).trim(), ADDON_STATE[r.addon.state] || r.addon.state]
@@ -1356,22 +1343,6 @@ $("raCheck").onclick = () => refreshRemote(true);
 for (const b of $("raOs").children) b.onclick = () => { remoteOs = b.dataset.os; renderRemoteOs(); };
 renderRemoteOs();
 
-$("raRequest").onclick = async () => {
-  $("raRequest").disabled = true;
-  show("raMsg", "Odesílám…");
-  try {
-    const r = await call("POST", "api/remote/request", {});
-    show("raMsg", "Technik žádost uvidí v Homecraftu a ozve se vám.");
-    remoteData = { ...remoteData, requested_at: r.requested_at || Date.now() / 1000 };
-    renderRemote();
-    refreshFeatures().catch(() => {});  // the Domů tile
-  } catch (e) {
-    show("raMsg", e.message, true);
-  } finally {
-    $("raRequest").disabled = false;
-  }
-};
-
 $("raCopy").onclick = async () => {
   const url = remoteData && remoteData.url;
   try {
@@ -1411,7 +1382,6 @@ let heatLast = null;    // the last good house.heating: kept while HA does not a
 let subTab = "valves";
 const HEAT_EMPTY = $("heatEmptyText").textContent;
 const PHASE = { fast: "rychlý start", run: "doběh", overrun: "doběh čerpadla", closed: "zavřeno" };
-const MODE = { on: "Zapnuto", off: "Vypnuto", by_weather: "Počasí" };
 const RELAY = { on: "Zapnuto", off: "Vypnuto", unavailable: "Nedostupné" };
 const SOURCE = { gas: "Plynový kotel", electric: "Elektrokotel", heat_pump: "Tepelné čerpadlo" };
 const temp = (n) => n == null ? "–" : n.toLocaleString("cs-CZ", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " °C";
@@ -1854,7 +1824,7 @@ function renderSave() {
   const n = p[1].length;
   $("saveCount").textContent = n + plural(n, " změna", " změny", " změn");
   $("saveWhat").textContent = "· " + p[1].join(", ");
-  const blocked = !status ? "" : status.paused ? "Homecraft je pozastavený – uložit půjde, až ho znovu povolíte."
+  const blocked = !status ? "" : status.paused ? "Spojení s Homecraftem je vypnuté – uložit půjde, až ho zapnete (Homecraft a bezpečnost)."
     : !status.connected ? "Homecraft teď není připojený – uložit půjde, až bude zase online." : "";
   const noName = p[0].title === "" ? "Okruh musí mít název." : "";
   $("saveNote").textContent = saving_ ? "Nasazuji…" : blocked || noName || SAVE_NOTE;
@@ -1956,11 +1926,6 @@ $("saveBtn").onclick = async () => {
   }
 };
 
-function setInput(id, value) {
-  if (document.activeElement !== $(id)) $(id).value = value == null ? "" : String(value);
-  $(id).disabled = value == null;
-}
-
 function renderCircuit() {
   for (const b of $("subTabs").children) b.setAttribute("aria-selected", String(b.dataset.sub === subTab));
   for (const p of document.querySelectorAll("[role=tabpanel][data-sub]")) p.hidden = p.dataset.sub !== subTab;
@@ -1990,34 +1955,6 @@ function renderCircuit() {
   $("circName").disabled = !d || saving_;
   renderSave();
   $("windowEmpty").hidden = !d || d.windows.length > 0;
-  const hp = d ? d.helpers : {};
-  setInput("hWindowReminder", hp.window_reminder);
-  setInput("hThreshold", hp.weather_threshold);
-  setInput("hTimeFrom", hp.time_from);
-  setInput("hTimeTo", hp.time_to);
-  const rule = hp.auto_rule;
-  for (const b of document.querySelectorAll("[data-rule]")) {
-    b.setAttribute("aria-pressed", String(b.dataset.rule === rule));
-    b.disabled = !rule;
-  }
-  $("ruleWeather").hidden = rule === "time";
-  $("ruleTime").hidden = rule !== "time";
-  let text = "";
-  let cls = "info";
-  if (d && rule) {
-    const allowed = d.weather_ok != null ? d.weather_ok
-      : rule === "weather" && d.outdoor != null && hp.weather_threshold != null ? d.outdoor < hp.weather_threshold : null;
-    const verdict = allowed == null ? "" : allowed ? "kotel smí v režimu Počasí topit." : "v režimu Počasí kotel netopí.";
-    if (rule === "time") text = "Topí se od " + (hp.time_from || "?") + " do " + (hp.time_to || "?") + (verdict ? " – teď " + verdict : ".");
-    else if (d.outdoor != null && hp.weather_threshold != null) {
-      text = "Venku " + temp(d.outdoor) + ", " + (d.outdoor < hp.weather_threshold ? "pod " : "nad ")
-        + temp(hp.weather_threshold) + (verdict ? " – " + verdict : ".");
-    } else text = "Venkovní teplota není známá" + (verdict ? " – " + verdict : ".");
-    if (d.mode && d.mode !== "by_weather") text += " Okruh je teď v režimu " + (MODE[d.mode] || d.mode) + ".";
-    cls = allowed ? "ok" : "info";
-  }
-  $("ruleNow").textContent = text;
-  $("ruleNow").className = "alert " + cls;
   const boiler = d ? d.boiler : {};
   $("bRelay").textContent = boiler.relay ? RELAY[boiler.relay] || boiler.relay : "–";
   $("bOverrun").textContent = boiler.overrun != null ? num(boiler.overrun) + " min" : "–";
@@ -2319,8 +2256,6 @@ $("declineOk").onclick = async () => {
 // --- Domácnost (#63): household.get / household.save / household.undecline through Homecraft.
 // The form is built from Homecraft's profile on the first load and on save only, so
 // typing is never overwritten; other changes refresh just the declined list.
-const OCCUPANTS = [["elderly", "Starší lidé"], ["small_children", "Malé děti"], ["home_office", "Práce z domu"]];
-const STYLES = [["comfort", "Pohodlí"], ["balanced", "Vyváženě"], ["saving", "Úspora"]];
 const BY = { owner: "majitel", technician: "technik" };
 // failed: the last load failed, no automatic retry until Zkusit znovu
 const hh = { data: null, loaded: false, busy: false, failed: false, declinedStale: false, style: "balanced" };
@@ -2368,28 +2303,13 @@ function numInput(value, label) {
 
 function renderHousehold() {
   const p = (hh.data && hh.data.household) || {};
-  const occ = p.occupants || {};
-  $("hhOccupants").replaceChildren(...OCCUPANTS.map(([k, label]) => {
-    const l = mk("label");
-    const c = mk("input");
-    Object.assign(c, { type: "checkbox", checked: occ[k] === true });
-    c.dataset.occ = k;
-    l.append(c, document.createTextNode(label));
-    return l;
-  }));
-  hh.style = p.style || "balanced";
-  $("hhStyle").replaceChildren(...STYLES.map(([k, label]) => {
-    const b = mk("button", "", label);
-    b.type = "button";
-    b.setAttribute("aria-pressed", String(k === hh.style));
-    b.onclick = () => {
-      hh.style = k;
-      for (const x of $("hhStyle").children) x.setAttribute("aria-pressed", String(x === b));
-    };
-    return b;
-  }));
-  $("hhNotes").value = typeof p.notes === "string" ? p.notes : "";
-  countNotes();
+  // The questionnaire is Homecraft's (household.get `questions`): a question changes there, not here.
+  const qs = Array.isArray(hh.data && hh.data.questions) ? hh.data.questions : [];
+  hh.answers = {};
+  // a question type this panel does not know is left out (its stored answer goes back as is)
+  const known = qs.filter((q) => q && typeof q.id === "string" && ["multi", "single", "text"].includes(q.type));
+  $("hhQuestions").replaceChildren(...known.map((q) => questionBox(q, p[q.id])));
+  if (!qs.length) show("hhMsg", "Tahle verze Homecraftu dotazník neposílá.", true);
   const rooms = p.rooms && typeof p.rooms === "object" ? p.rooms : {};
   const valves = Array.isArray(hh.data && hh.data.valves) ? hh.data.valves : [];
   $("hhValves").tBodies[0].replaceChildren(...valves.filter((v) => v && typeof v.id === "string").map((v) => {
@@ -2418,10 +2338,61 @@ function renderHousehold() {
   $("hhForm").hidden = false;
 }
 
-function countNotes() {
-  $("hhNotesCount").textContent = $("hhNotes").value.length + " / 1000";
+// One question: `multi` = check boxes ({option: bool}), `single` = one of the buttons, `text` = a text area.
+function questionBox(q, value) {
+  const box = mk("div", "stack sm");
+  const id = "hhQ_" + q.id;
+  const head = mk("h3", "h", q.label || q.id);
+  head.id = id + "_h";
+  box.append(head);
+  if (q.help) box.append(mk("p", "help", q.help));
+  const options = Array.isArray(q.options) ? q.options.filter((o) => o && typeof o.value === "string") : [];
+  if (q.type === "multi") {
+    const v = value && typeof value === "object" ? value : {};
+    hh.answers[q.id] = Object.fromEntries(options.map((o) => [o.value, v[o.value] === true]));
+    const occ = mk("div", "occ");
+    occ.setAttribute("role", "group");
+    occ.setAttribute("aria-labelledby", head.id);
+    occ.append(...options.map((o) => {
+      const l = mk("label");
+      const c = mk("input");
+      Object.assign(c, { type: "checkbox", checked: hh.answers[q.id][o.value] });
+      c.onchange = () => { hh.answers[q.id][o.value] = c.checked; };
+      l.append(c, document.createTextNode(o.label || o.value));
+      return l;
+    }));
+    box.append(occ);
+  } else if (q.type === "single") {
+    if (options.some((o) => o.value === value)) hh.answers[q.id] = value;  // else unanswered until picked
+    const seg = mk("div", "seg");
+    seg.style.gridTemplateColumns = "repeat(" + Math.max(1, options.length) + ", minmax(0, 1fr))";
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-labelledby", head.id);
+    seg.append(...options.map((o) => {
+      const b = mk("button", "", o.label || o.value);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(o.value === hh.answers[q.id]));
+      b.onclick = () => {
+        hh.answers[q.id] = o.value;
+        for (const x of seg.children) x.setAttribute("aria-pressed", String(x === b));
+      };
+      return b;
+    }));
+    box.append(seg);
+  } else {  // text
+    const max = Number.isInteger(q.max) ? q.max : 1000;
+    const t = mk("textarea");
+    Object.assign(t, { rows: 3, maxLength: max, value: typeof value === "string" ? value : "" });
+    t.setAttribute("aria-labelledby", head.id);
+    const count = mk("div", "help");
+    count.setAttribute("aria-live", "polite");
+    const upd = () => { hh.answers[q.id] = t.value.trim(); count.textContent = t.value.length + " / " + max; };
+    t.oninput = upd;
+    upd();
+    box.append(t, count);
+  }
+  return box;
 }
-$("hhNotes").oninput = countNotes;
 
 function renderDeclined() {
   const list = (hh.data && hh.data.household && hh.data.household.declined) || [];
@@ -2456,8 +2427,6 @@ function tempValue(i) {
 
 // The form as household.save's profile; null (fields marked) when a temperature is not a number.
 function householdBody() {
-  const occupants = {};
-  for (const c of $("hhOccupants").querySelectorAll("[data-occ]")) occupants[c.dataset.occ] = c.checked;
   const rooms = {};
   const bad = [];
   for (const tr of $("hhValves").tBodies[0].rows) {
@@ -2473,7 +2442,9 @@ function householdBody() {
     show("hhMsg", "Teplota není číslo: " + [...new Set(bad)].join(", ") + ".", true);
     return null;
   }
-  return { occupants, style: hh.style, notes: $("hhNotes").value.trim(), rooms };
+  // from the loaded profile: an answer this panel cannot show (an unknown question type) stays as stored
+  const { declined: _d, rooms: _r, ...loaded } = (hh.data && hh.data.household) || {};
+  return { ...loaded, ...hh.answers, rooms };
 }
 
 $("hhSave").onclick = async () => {
@@ -2519,69 +2490,9 @@ async function undecline(id) {
   if (stale) await loadHousehold(true);  // gone meanwhile: the list as Homecraft has it now
 }
 
-// One POST per key at a time; a newer value waits and goes after it.
-const saving = {};  // key -> true while its POST runs
-const queued = {};  // key -> [circuit, value, input] to save after it
-async function saveHelper(circuit, key, value, input) {
-  if (saving[key]) { queued[key] = [circuit, value, input]; return; }
-  saving[key] = true;
-  show("helperMsg", "Ukládám…");
-  try {
-    const r = await call("POST", "api/heating/helper", { circuit, key, value });
-    // Only for the circuit still shown; another one's detail loads by itself.
-    if (circuit === circ && circData && circData.instance === circuit) {
-      circData.helpers[key] = key.startsWith("time_") ? r.value.slice(0, 5) : r.value;
-    }
-    show("helperMsg", "Uloženo");
-  } catch (e) {
-    show("helperMsg", "Neuloženo: " + e.message, true);
-    await refreshCircuit();  // back to what HA has, in this field even while it has focus
-    if (input && circuit === circ && circData) {
-      const v = circData.helpers[key];
-      input.value = v == null ? "" : String(v);
-    }
-  } finally {
-    saving[key] = false;
-  }
-  renderCircuit();
-  if (queued[key]) {
-    const next = queued[key];
-    delete queued[key];
-    saveHelper(...next);
-  }
-}
-
-// Numbers save on Enter, on leaving the field or 800 ms after the last change;
-// times on Enter or on leaving the field. An unchanged value is not sent.
-const timers = {};
-function flush(input) {
-  const key = input.dataset.key;
-  clearTimeout(timers[key]);
-  if (input.disabled || !circData) return;
-  if (!input.value || !input.checkValidity()) {
-    show("helperMsg", "Zadejte " + (input.type === "time" ? "čas" : "číslo od " + input.min + " do " + input.max + " po " + input.step), true);
-    return;
-  }
-  const value = input.type === "number" ? Number(input.value) : input.value;
-  if (value !== circData.helpers[key]) saveHelper(circ, key, value, input);
-}
-for (const input of document.querySelectorAll("input[data-key]")) {
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") flush(input); });
-  input.addEventListener("blur", () => flush(input));
-  if (input.type === "number") {
-    input.addEventListener("input", () => {
-      clearTimeout(timers[input.dataset.key]);
-      timers[input.dataset.key] = setTimeout(() => flush(input), 800);
-    });
-  }
-}
-for (const b of document.querySelectorAll("[data-rule]")) b.onclick = () => {
-  if (circData && b.dataset.rule !== circData.helpers.auto_rule) saveHelper(circ, "auto_rule", b.dataset.rule);
-};
-
 async function refresh() {
   try {
-    await Promise.all([refreshStatus(), refreshAudit(), refreshUpdates(), refreshFeatures()]);
+    await Promise.all([refreshStatus(), refreshAudit(true), refreshUpdates(), refreshFeatures()]);
     show("connMsg", "");
   } catch (e) {
     show("connMsg", "Panel se nepodařilo načíst: " + e.message, true);
@@ -2596,15 +2507,14 @@ $("reconnect").onclick = async () => {
   } catch (e) { show("reconnectMsg", e.message, true); }
 };
 
-// Two switches (Domů, Homecraft a bezpečnost), one setting.
-$("paused").onchange = $("paused2").onchange = async (ev) => {
-  const both = (text, isError) => { show("pauseMsg", text, isError); show("pause2Msg", text, isError); };
+// Spojení s Homecraftem (Homecraft a bezpečnost): off = the add-on's pause (api/pause).
+$("linkOn").onchange = async (ev) => {
   try {
-    await call("POST", "api/pause", { paused: ev.target.checked });
-    both(ev.target.checked ? "Homecraft je pozastaven." : "Homecraft znovu smí provádět operace.");
+    await call("POST", "api/pause", { paused: !ev.target.checked });
+    show("linkMsg", ev.target.checked ? "Spojení s Homecraftem je zapnuté." : "Spojení s Homecraftem je vypnuté.");
   } catch (e) {
     ev.target.checked = !ev.target.checked;
-    both(e.message, true);
+    show("linkMsg", e.message, true);
   }
   refresh();
 };

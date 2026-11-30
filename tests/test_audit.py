@@ -101,3 +101,28 @@ def test_summary_counts_the_window_and_flags_a_full_memory():
     for _ in range(audit.MAXLEN):
         audit.record("file.read", "a.yaml", True)
     assert audit.summary(since=200) == {"count": audit.MAXLEN, "refused": 0, "capped": True}
+
+
+def test_audit_pages(run_panel):
+    """The panel reads the audit a page at a time (newest first), all or only the refused."""
+    for i in range(45):
+        audit.record("file.read", f"f{i}", ok=i % 10 != 0, code=None if i % 10 else "not_allowed")
+
+    async def scenario(http):
+        out = []
+        for q in ("", "?offset=20", "?offset=40&limit=20", "?refused=1&limit=2", "?offset=x"):
+            r = await http.get("/api/audit" + q)
+            out.append(await r.json() if r.status == 200 else r.status)
+        return out
+
+    first, second, last, refused, bad = run_panel(scenario)
+    assert [e["target"] for e in first["entries"]][:2] == ["f44", "f43"]
+    assert (len(first["entries"]), first["total"], first["all"], first["refused"]) == (
+        20,
+        45,
+        45,
+        5,
+    )
+    assert second["entries"][0]["target"] == "f24" and len(last["entries"]) == 5
+    assert [e["target"] for e in refused["entries"]] == ["f40", "f30"] and refused["total"] == 5
+    assert bad == 400
