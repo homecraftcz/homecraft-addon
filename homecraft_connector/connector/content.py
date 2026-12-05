@@ -108,11 +108,23 @@ CALL_SERVICE_VERSION = 7
 GO2RTC_KEYS = frozenset({"webrtc"})
 
 # Frigate's config (frigate_config, homecraft#967/#968): only `mqtt` (to
-# FRIGATE_MQTT_OFF) and, in each camera, the leaves library/cameras manages
-# (FRIGATE_CAMERA_LEAVES, #67): zones, masks, motion tuning and the rest of a
-# camera stay the user's. Inputs take the go2rtc restream on the HA host,
-# never a camera's own URL, password or exec:.
+# FRIGATE_MQTT_OFF or FRIGATE_MQTT_MOSQUITTO, #73) and, in each camera, the
+# leaves library/cameras manages (FRIGATE_CAMERA_LEAVES, #67): zones, masks,
+# motion tuning and the rest of a camera stay the user's. Inputs take the
+# go2rtc restream on the HA host, never a camera's own URL, password or exec:.
 FRIGATE_MQTT_OFF = canonical({"enabled": False})
+# the Mosquitto add-on; the login is Frigate's substitution from its own
+# secrets.yaml, so no credential ever goes through the Connector
+FRIGATE_MQTT_MOSQUITTO = canonical(
+    {
+        "enabled": True,
+        "host": "core-mosquitto",
+        "port": 1883,
+        "user": "{FRIGATE_MQTT_USER}",
+        "password": "{FRIGATE_MQTT_PASSWORD}",
+    }
+)
+FRIGATE_MQTT = frozenset({FRIGATE_MQTT_OFF, FRIGATE_MQTT_MOSQUITTO})
 FRIGATE_ROLES = frozenset({"record", "detect"})
 FRIGATE_INPUT_RE = re.compile(r"rtsp://172\.30\.32\.1:8554/[A-Za-z0-9_-]+")
 FRIGATE_OBJECT_RE = re.compile(r"[a-z][a-z0-9_ ]{0,39}")  # `traffic light`
@@ -501,9 +513,9 @@ def _frigate_camera_refused(name: object, cam: object, old: object = _ABSENT) ->
 def check_frigate_config(body: bytes | None, current: str) -> str | None:
     """POST /api/config/save rewrites Frigate's whole config: against `current`
     (GET /api/config/raw just before, "" when there is none) only `mqtt` may
-    change, to `{enabled: false}`, and cameras be added, changed in their
-    managed leaves (_frigate_camera_refused) or removed. Every other key stays
-    as it is."""
+    change, to FRIGATE_MQTT_OFF or FRIGATE_MQTT_MOSQUITTO, and cameras be
+    added, changed in their managed leaves (_frigate_camera_refused) or
+    removed. Every other key stays as it is."""
     try:
         new = _load12((body or b"").decode()) or {}
         old = _load12(current) or {}
@@ -514,7 +526,7 @@ def check_frigate_config(body: bytes | None, current: str) -> str | None:
     for key in [*old, *(k for k in new if k not in old)]:
         if key in new and key in old and canonical(new[key]) == canonical(old[key]):
             continue
-        if key == "mqtt" and canonical(new.get("mqtt")) == FRIGATE_MQTT_OFF:
+        if key == "mqtt" and canonical(new.get("mqtt")) in FRIGATE_MQTT:
             continue
         if key == "cameras" and isinstance(cams := new.get("cameras"), dict):
             live = old.get("cameras") if isinstance(old.get("cameras"), dict) else {}
@@ -625,7 +637,7 @@ def frigate_read(text: str) -> str | None:
         return None
     out: dict = {}
     if "mqtt" in data:
-        out["mqtt"] = data["mqtt"] if canonical(data["mqtt"]) == FRIGATE_MQTT_OFF else MARKER
+        out["mqtt"] = data["mqtt"] if canonical(data["mqtt"]) in FRIGATE_MQTT else MARKER
     if isinstance(cams := data.get("cameras"), dict):
         if not all(isinstance(n, str) for n in cams):
             raise OpError(
@@ -955,7 +967,7 @@ def frigate_write(body: bytes | None, current: str) -> tuple[str | None, str | N
         spans = _entries(sp.lines, 0, len(sp.lines), 0)
         add = _managed(
             sp, spans, "mqtt", new.get("mqtt", _ABSENT), live, expected, 0,
-            lambda v: canonical(v) == FRIGATE_MQTT_OFF, lambda v: False,
+            lambda v: canonical(v) in FRIGATE_MQTT, lambda v: False,
         )  # fmt: skip
         cameras(sp, new.get("cameras", _ABSENT), live, expected, spans)
         sp.insert(len(sp.lines), add)  # after any camera added at the end

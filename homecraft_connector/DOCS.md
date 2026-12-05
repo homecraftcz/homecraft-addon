@@ -563,7 +563,11 @@ verze integrace = nová verze doplňku.
   se odmítne.
 - **Frigate** (`POST /api/config/save` přepisuje celý config): doplněk si
   nejdřív přečte aktuální (`GET /api/config/raw`). Homecraft smí změnit jen
-  `mqtt`, a to jen na `enabled: false`, a v `cameras` přidat, změnit nebo
+  `mqtt`, a to jen na `enabled: false`, nebo (od 0.33.0, #73) přesně na
+  Mosquitto se zástupnými údaji Frigate `{enabled: true, host: core-mosquitto,
+  port: 1883, user: "{FRIGATE_MQTT_USER}", password: "{FRIGATE_MQTT_PASSWORD}"}`
+  (jméno a heslo doplní Frigate ze svého `secrets.yaml`, přes doplněk nejdou),
+  a v `cameras` přidat, změnit nebo
   odebrat kamery. U kamery spravuje jen tyto listy (od 0.30.0, #67):
   `enabled`, `ffmpeg.inputs` (1–2 vstupy, každý jen restream z go2rtc
   `rtsp://172.30.32.1:8554/<stream>`, bez jména a hesla, bez `exec:`; role
@@ -585,7 +589,7 @@ verze integrace = nová verze doplňku.
   `GET /api/streams` jen jména streamů (bez zdrojů a URL kamer);
   `GET /api/config/raw` Frigate jen `mqtt` a u každé kamery jen její spravované
   listy, které existují (kamera bez nich jako `{}`). Hodnotu, která má tvar
-  z knihovny (`webrtc`, `mqtt: {enabled: false}`, list kamery, který projde
+  z knihovny (`webrtc`, `mqtt` jedné ze dvou povolených hodnot, list kamery, který projde
   kontrolou), pošle, jak je; jinou (MQTT broker uživatele, vstup s heslem
   nebo cizí adresou) nahradí značkou `__hfb_redacted__`, jen ten list. Config,
   který nejde přečíst, se nepošle vůbec.
