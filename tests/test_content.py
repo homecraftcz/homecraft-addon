@@ -490,6 +490,41 @@ def test_frigate_mqtt_only_off():
     assert frigate(FRIGATE.replace("mqtt:\n  enabled: false\n", "")) == "klíč mqtt"  # dropped
 
 
+MOSQUITTO = """\
+mqtt:
+  enabled: true
+  host: core-mosquitto
+  port: 1883
+  user: "{FRIGATE_MQTT_USER}"
+  password: "{FRIGATE_MQTT_PASSWORD}"
+"""
+
+
+def test_frigate_mqtt_mosquitto():
+    mosquitto = FRIGATE.replace("mqtt:\n  enabled: false\n", MOSQUITTO)
+    assert frigate(mosquitto) is None
+    assert content.check_frigate_config(FRIGATE.encode(), mosquitto) is None  # and back off
+    assert (
+        yaml.safe_load(content.frigate_read(mosquitto))["mqtt"] == yaml.safe_load(MOSQUITTO)["mqtt"]
+    )
+
+
+@pytest.mark.parametrize(
+    "mqtt",
+    [
+        MOSQUITTO.replace("core-mosquitto", "evil.example"),
+        MOSQUITTO.replace("{FRIGATE_MQTT_USER}", "frigate"),
+        MOSQUITTO.replace("{FRIGATE_MQTT_PASSWORD}", "s3cret"),
+        MOSQUITTO + "  tls_ca_certs: /ssl/ca.pem\n",
+        MOSQUITTO.replace("1883", '"1883"'),
+    ],
+)
+def test_frigate_mqtt_other_broker(mqtt):
+    other = FRIGATE.replace("mqtt:\n  enabled: false\n", mqtt)
+    assert frigate(other) == "klíč mqtt"
+    assert yaml.safe_load(content.frigate_read(other))["mqtt"] == content.MARKER
+
+
 def test_frigate_with_no_config_yet():
     assert (
         content.check_frigate_config(b"mqtt: {enabled: false}\ncameras:\n" + CAMERA.encode(), "")
@@ -788,6 +823,17 @@ def test_frigate_write_splices_mqtt_and_cameras():
 )
 def test_go2rtc_write_refused(new, why):
     assert write(content.go2rtc_write, new, LEAKY_GO2RTC) == (None, why)
+
+
+def test_frigate_write_mqtt_mosquitto():
+    current = LEAKY_FRIGATE + CAMERA
+    read = content.frigate_read(current)
+    out, why = write(
+        content.frigate_write, read.replace(f"mqtt: {content.MARKER}\n", MOSQUITTO), current
+    )
+    assert why is None
+    assert yaml.safe_load(out)["mqtt"] == yaml.safe_load(MOSQUITTO)["mqtt"]
+    assert yaml.safe_load(content.frigate_read(out))["mqtt"] == yaml.safe_load(MOSQUITTO)["mqtt"]
 
 
 @pytest.mark.parametrize(

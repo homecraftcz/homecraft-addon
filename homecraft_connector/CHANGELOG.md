@@ -1,7 +1,14 @@
 # Changelog
 
-## Nevydáno
+## 0.33.0
 
+- new: Frigate `mqtt` smí být i Mosquitto (homecraftcz/homecraft#1070):
+  přesně `{enabled: true, host: core-mosquitto, port: 1883,
+  user: "{FRIGATE_MQTT_USER}", password: "{FRIGATE_MQTT_PASSWORD}"}`.
+  Jméno a heslo jsou jen zástupné znaky, které Frigate doplní ze svého
+  `secrets.yaml`; přes doplněk nikdy nejdou. Zápis s jiným hostem, portem,
+  uživatelem nebo heslem se odmítne, `GET /api/config/raw` tuto hodnotu
+  pošle, jak je, jinou dál jako `__hfb_redacted__`.
 - improved: **Co Homecraft dělal** ukazuje 20 posledních operací a další po
   stránkách (**Novější** / **Starší**). Panel už nestahuje celý audit při každém
   obnovení (`GET /api/audit?offset=&limit=&refused=1`).
