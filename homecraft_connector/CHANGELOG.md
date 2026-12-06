@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.34.0
+
+- improved: Topení čte názvy entit, helperů a fází hlavic ze souhrnu, který
+  posílá Homecraft (homecraftcz/homecraft#1076). Doplněk už nepotřebuje znát
+  názvy z knihovny topení. Se starším Homecraftem použije dosavadní názvy.
+- improved: Uložení topení z panelu kontroluje v doplňku jen tvar požadavku.
+  Co do okruhu patří, kontroluje Homecraft a jeho hlášku panel ukáže
+  (homecraftcz/homecraft-addon#76).
+- fix: Bez nastaveného zdroje venkovní teploty se výchozí zdroj, který není
+  `weather.*`, čte ze stavu entity, jako v topení.
+
 ## 0.33.0
 
 - new: Frigate `mqtt` smí být i Mosquitto (homecraftcz/homecraft#1070):
