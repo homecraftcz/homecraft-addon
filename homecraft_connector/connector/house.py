@@ -59,8 +59,11 @@ def _ids(value) -> list[str]:
 ENTITY_ID = re.compile(r"[a-z_]{1,64}\.[a-z0-9_]{1,200}")
 
 
-def _entity_id(value: object) -> str | None:
-    return value if isinstance(value, str) and ENTITY_ID.fullmatch(value) else None
+def _entity_id(value: object, like: str | None = None) -> str | None:
+    """`value` if it is an entity ID, in the domain of `like` (the fallback) when given."""
+    ok = isinstance(value, str) and ENTITY_ID.fullmatch(value)
+    same = like is None or (ok and value.split(".")[0] == like.split(".")[0])
+    return value if ok and same else None
 
 
 def _heating() -> dict:
@@ -76,7 +79,8 @@ def _reported(obj: dict, group: str, key: str) -> object:
 
 def helper(key: str) -> str:
     """A shared heating helper's entity ID (FALLBACK_HELPERS' keys)."""
-    return _entity_id(_reported(_heating(), "entities", key)) or FALLBACK_HELPERS[key]
+    fallback = FALLBACK_HELPERS[key]
+    return _entity_id(_reported(_heating(), "entities", key), fallback) or fallback
 
 
 def default(key: str) -> float | str:
@@ -86,7 +90,7 @@ def default(key: str) -> float | str:
     if isinstance(fallback, float):
         value = None if isinstance(value, bool) else _num(value)
         return fallback if value is None else value
-    return _entity_id(value) or fallback
+    return _entity_id(value) or fallback  # any domain: weather.*, sensor.*
 
 
 def phases() -> tuple[str, ...]:
@@ -96,13 +100,14 @@ def phases() -> tuple[str, ...]:
 
 def entity(circuit: dict, key: str) -> str:
     """A circuit's own entity ID (FALLBACK_ENTITIES' keys)."""
-    eid = _entity_id(_reported(circuit, "entities", key))
-    return eid or FALLBACK_ENTITIES[key].format(instance=circuit["instance"])
+    fallback = FALLBACK_ENTITIES[key].format(instance=circuit["instance"])
+    return _entity_id(_reported(circuit, "entities", key), fallback) or fallback
 
 
 def circuit_entity(instance: str, key: str) -> str:
     """entity() for a circuit by its instance, as the report has it."""
-    circuits = [c for c in _items(_heating().get("circuits")) if c.get("instance") == instance]
+    reported = [c for f in features.load()["features"] for c in _items(f.get("circuits"))]
+    circuits = [c for c in reported if c.get("instance") == instance]
     return entity(circuits[0] if circuits else {"instance": instance}, key)
 
 

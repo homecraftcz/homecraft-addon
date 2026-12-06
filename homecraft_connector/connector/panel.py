@@ -472,7 +472,7 @@ def _heating_payload(body: object) -> dict:
                 raise ValueError(f"{key}: text of 1 to {NAME_MAX} characters")
             out[key] = name.strip()
     for key in SAVE_FIELDS - {"instance", "title", "heading"}:
-        if key in body:
+        if body.get(key) not in (None, {}, []):  # an empty change saves nothing
             out[key] = _bounded(body[key], key)
     if len(out) == 1:
         raise ValueError("nothing to save")

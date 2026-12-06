@@ -244,6 +244,8 @@ def test_save_sends_heating_save(run_panel, agent, monkeypatch):
     "body",
     [
         {"instance": C1},  # nothing to save
+        {"instance": C1, "valve_names": {}},
+        {"instance": C1, "windows_remove": []},
         {"instance": C1, "title": "  "},
         {"instance": C1, "heading": ""},
         {"instance": "heating_circuit_9", "title": "X"},

@@ -100,7 +100,12 @@ def test_names_from_the_report_win_over_the_fallbacks():
     not an entity ID falls back."""
     circuit = {
         **CIRCUITS[0],
-        "entities": {"state": "binary_sensor.demand_c1", "valves": "sensor.phases_c1", "rooms": 5},
+        "entities": {
+            "state": "binary_sensor.demand_c1",
+            "valves": "sensor.phases_c1",
+            "rooms": 5,
+            "gateways": "input_text.not_a_sensor",
+        },
     }
     features.save(
         {
@@ -134,6 +139,7 @@ def test_names_from_the_report_win_over_the_fallbacks():
     d = house.detail(circuit, states, _devices())
     assert d["valves"][0]["phase"] == "boost"
     assert house.entity(circuit, "rooms") == "sensor.heating_rooms_heating_circuit_1"
+    assert house.entity(circuit, "gateways") == "sensor.heating_gateways_heating_circuit_1"
     assert house.helper("outdoor_source") == house.FALLBACK_HELPERS["outdoor_source"]
     assert house.circuit_entity("heating_circuit_1", "state") == "binary_sensor.demand_c1"
     assert house.circuit_entity("other", "gateways") == "sensor.heating_gateways_other"
