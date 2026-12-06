@@ -417,7 +417,7 @@ async def _heating(request: web.Request) -> web.Response:
         )
 
 
-NAME_MAX = 100  # Homecraft's limit for a circuit, valve or window name
+NAME_MAX = 100  # Homecraft's limit for a circuit name
 SAVE_FIELDS = {
     "instance",
     "title",
@@ -425,63 +425,55 @@ SAVE_FIELDS = {
     "valve_names",
     "windows",
     "rooms",
-    *house.DEVICE_FIELDS,
+    "valves_add",
+    "valves_remove",
+    "windows_add",
+    "windows_remove",
+    "rooms_add",
+    "rooms_remove",
 }
+# heating.save's shape only: what may change (the circuit's valves, windows and
+# rooms, devices in HA) Homecraft checks and explains (homecraftcz/homecraft-addon#76)
+SAVE_TEXT_MAX = 255  # an entity ID, a group key or a name
+SAVE_ITEMS_MAX = 200
+SAVE_DEPTH_MAX = 4
 
 
-def _save_name(value: object, what: str) -> str:
-    if not isinstance(value, str) or len(value.strip()) > NAME_MAX:
-        raise ValueError(f"{what}: text of at most {NAME_MAX} characters")
-    return value.strip()
+def _bounded(value: object, what: str, depth: int = 0) -> object:
+    """`value` if it is texts, lists and objects within the SAVE_* limits; ValueError."""
+    if isinstance(value, str):
+        if len(value) > SAVE_TEXT_MAX:
+            raise ValueError(f"{what}: text of at most {SAVE_TEXT_MAX} characters")
+        return value
+    if depth < SAVE_DEPTH_MAX and isinstance(value, list) and len(value) <= SAVE_ITEMS_MAX:
+        return [_bounded(v, what, depth + 1) for v in value]
+    if depth < SAVE_DEPTH_MAX and isinstance(value, dict) and len(value) <= SAVE_ITEMS_MAX:
+        return {
+            _bounded(k, what, depth + 1): _bounded(v, what, depth + 1) for k, v in value.items()
+        }
+    raise ValueError(f"{what}: texts, lists and objects, at most {SAVE_ITEMS_MAX} items")
 
 
 def _heating_payload(body: object) -> dict:
-    """The panel's heating.save body checked against the reported circuit: only
-    SAVE_FIELDS, names as text, valves and windows of that circuit. ValueError."""
+    """The panel's heating.save body: SAVE_FIELDS of a reported circuit, within
+    the size limits; the circuit's name as non-empty text. ValueError."""
     if not isinstance(body, dict) or not set(body) <= SAVE_FIELDS:
         raise ValueError(f"an object with {', '.join(sorted(SAVE_FIELDS))}")
     circuit = _circuit(body.get("instance"))
     if circuit is None:
         raise ValueError("instance: not a reported circuit")
-    valves = set(house._ids([v.get("entity_id") for v in house._items(circuit.get("valves"))]))
-    windows = set(house._ids([w.get("key") for w in house._items(circuit.get("windows"))]))
-    # a window may close a valve added in the same save (device_changes checks the adds)
-    picked_valves = (valves | set(house._ids(body.get("valves_add")))) - set(
-        house._ids(body.get("valves_remove"))
-    )
     out: dict = {"instance": circuit["instance"]}
     # The circuit's name cannot be cleared (Homecraft would store it empty); the
     # panel sends `heading` only as the new name too, never to clear it.
     for key in ("title", "heading"):
         if key in body:
-            out[key] = _save_name(body[key], key)
-            if not out[key]:
-                raise ValueError(f"{key}: must not be empty")
-    if "valve_names" in body:
-        names = body["valve_names"]
-        if not isinstance(names, dict) or not names or not set(names) <= valves:
-            raise ValueError("valve_names: valves of this circuit")
-        out["valve_names"] = {eid: _save_name(n, eid) for eid, n in names.items()}
-    if "windows" in body:
-        changes = body["windows"]
-        if not isinstance(changes, dict) or not changes or not set(changes) <= windows:
-            raise ValueError("windows: windows of this circuit")
-        out["windows"] = {}
-        for key, change in changes.items():
-            if not isinstance(change, dict) or not change or not set(change) <= {"name", "valves"}:
-                raise ValueError(f"windows.{key}: name and/or valves")
-            w = {}
-            if "name" in change:
-                w["name"] = _save_name(change["name"], f"windows.{key}.name")
-            if "valves" in change:
-                picked = change["valves"]
-                if not isinstance(picked, list) or not all(
-                    isinstance(v, str) and v in picked_valves for v in picked
-                ):
-                    raise ValueError(f"windows.{key}.valves: valves of this circuit")
-                w["valves"] = list(dict.fromkeys(picked))
-            out["windows"][key] = w
-    out.update(house.device_changes(body, circuit))
+            name = body[key]
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > NAME_MAX:
+                raise ValueError(f"{key}: text of 1 to {NAME_MAX} characters")
+            out[key] = name.strip()
+    for key in SAVE_FIELDS - {"instance", "title", "heading"}:
+        if key in body:
+            out[key] = _bounded(body[key], key)
     if len(out) == 1:
         raise ValueError("nothing to save")
     return out
