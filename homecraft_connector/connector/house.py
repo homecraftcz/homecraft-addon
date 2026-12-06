@@ -14,16 +14,28 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import network_discovery, policy, selfcheck, settings
+from . import features, network_discovery, policy, selfcheck, settings
 
 logger = logging.getLogger(__name__)
 
 ENTITY_TTL = 60.0
-LOW_BATTERY_HELPER = "input_number.heating_low_battery_threshold"
-LOW_BATTERY_DEFAULT = 30.0  # heating.jinja's default
-# heating.jinja heating_outdoor_temperature(): this helper names the source entity
-OUTDOOR_HELPER = "input_text.heating_outdoor_temperature_source"
-OUTDOOR_DEFAULT = "weather.forecast_domov"
+# What heating is called in HA comes with the circuits in Homecraft's features.report
+# (homecraftcz/homecraft#1076). These fallbacks are for an older Homecraft that does
+# not send it; drop them once every house runs a newer one.
+FALLBACK_ENTITIES = {  # per circuit
+    "state": "binary_sensor.heating_state_{instance}",
+    "valves": "sensor.heating_valves_{instance}",
+    "rooms": "sensor.heating_rooms_{instance}",
+    "gateways": "sensor.heating_gateways_{instance}",
+    "bypass_overrun": "input_number.heating_bypass_overrun_{instance}",
+    "boiler_relay": "switch.boiler_{instance}",
+}
+FALLBACK_HELPERS = {  # shared by the circuits; outdoor_source names the outdoor entity
+    "low_battery_threshold": "input_number.heating_low_battery_threshold",
+    "outdoor_source": "input_text.heating_outdoor_temperature_source",
+}
+FALLBACK_DEFAULTS = {"low_battery_threshold": 30.0, "outdoor_source": "weather.forecast_domov"}
+FALLBACK_PHASES = ("fast", "run", "overrun", "closed")  # a valve's phase; anything else is normal
 
 _registry: dict = {"at": None, "devices": {}}  # entity_id -> device_id
 
@@ -42,6 +54,61 @@ def _items(value) -> list[dict]:
 
 def _ids(value) -> list[str]:
     return [x for x in value if isinstance(x, str)] if isinstance(value, list) else []
+
+
+ENTITY_ID = re.compile(r"[a-z_]{1,64}\.[a-z0-9_]{1,200}")
+
+
+def _entity_id(value: object, like: str | None = None) -> str | None:
+    """`value` if it is an entity ID, in the domain of `like` (the fallback) when given."""
+    ok = isinstance(value, str) and ENTITY_ID.fullmatch(value)
+    same = like is None or (ok and value.split(".")[0] == like.split(".")[0])
+    return value if ok and same else None
+
+
+def _heating() -> dict:
+    """The heating feature of the report ({} without one)."""
+    reported = features.load()["features"]
+    return next((f for f in reported if isinstance(f.get("circuits"), list)), {})
+
+
+def _reported(obj: dict, group: str, key: str) -> object:
+    values = obj.get(group)
+    return values.get(key) if isinstance(values, dict) else None
+
+
+def helper(key: str) -> str:
+    """A shared heating helper's entity ID (FALLBACK_HELPERS' keys)."""
+    fallback = FALLBACK_HELPERS[key]
+    return _entity_id(_reported(_heating(), "entities", key), fallback) or fallback
+
+
+def default(key: str) -> float | str:
+    """What heating falls back to when the helper is empty (FALLBACK_DEFAULTS' keys)."""
+    value = _reported(_heating(), "defaults", key)
+    fallback = FALLBACK_DEFAULTS[key]
+    if isinstance(fallback, float):
+        value = None if isinstance(value, bool) else _num(value)
+        return fallback if value is None else value
+    return _entity_id(value) or fallback  # any domain: weather.*, sensor.*
+
+
+def phases() -> tuple[str, ...]:
+    reported = _ids(_heating().get("phases"))
+    return tuple(reported) or FALLBACK_PHASES
+
+
+def entity(circuit: dict, key: str) -> str:
+    """A circuit's own entity ID (FALLBACK_ENTITIES' keys)."""
+    fallback = FALLBACK_ENTITIES[key].format(instance=circuit["instance"])
+    return _entity_id(_reported(circuit, "entities", key), fallback) or fallback
+
+
+def circuit_entity(instance: str, key: str) -> str:
+    """entity() for a circuit by its instance, as the report has it."""
+    reported = [c for f in features.load()["features"] for c in _items(f.get("circuits"))]
+    circuits = [c for c in reported if c.get("instance") == instance]
+    return entity(circuits[0] if circuits else {"instance": instance}, key)
 
 
 async def _states(http: aiohttp.ClientSession) -> dict[str, dict]:
@@ -96,9 +163,10 @@ def _name(*values) -> str:
 
 
 def _outdoor(states: dict[str, dict]) -> float | None:
-    source = str((states.get(OUTDOOR_HELPER) or {}).get("state") or "").strip()
-    s = states.get(source if "." in source else OUTDOOR_DEFAULT) or {}
-    if source.startswith("weather.") or "." not in source:
+    source = str((states.get(helper("outdoor_source")) or {}).get("state") or "").strip()
+    source = source if "." in source else default("outdoor_source")
+    s = states.get(source) or {}
+    if source.startswith("weather."):
         attrs = s.get("attributes") if isinstance(s.get("attributes"), dict) else {}
         return _num(attrs.get("temperature"))
     return _num(s.get("state"))
@@ -108,8 +176,8 @@ def summarize(circuits: list, states: dict[str, dict], devices: dict[str, str]) 
     """The heating summary and the low batteries (valves and window sensors
     under the heating's threshold, lowest first)."""
     batteries = _batteries(states, devices)
-    threshold = _num((states.get(LOW_BATTERY_HELPER) or {}).get("state"))
-    threshold = LOW_BATTERY_DEFAULT if threshold is None else threshold
+    threshold = _num((states.get(helper("low_battery_threshold")) or {}).get("state"))
+    threshold = default("low_battery_threshold") if threshold is None else threshold
     low: dict[str, dict] = {}
 
     def battery(eid: str, name: str, kind: str, circuit: str) -> float | None:
@@ -155,7 +223,7 @@ def summarize(circuits: list, states: dict[str, dict], devices: dict[str, str]) 
                     "open": any((states.get(e) or {}).get("state") == "on" for e in sensors),
                 }
             )
-        demand = (states.get(f"binary_sensor.heating_state_{instance}") or {}).get("state")
+        demand = (states.get(entity(c, "state")) or {}).get("state")
         heating = any(v["hvac_action"] == "heating" for v in valves)
         out.append(
             {
@@ -201,7 +269,6 @@ async def heating_summary(circuits: list) -> dict:
 
 
 SLUG = re.compile(r"[a-z0-9_]{1,100}")  # a circuit's object ID
-PHASES = ("fast", "run", "overrun", "closed")  # heating.jinja heating_valves(); else normal
 
 
 def _local_path(url: object) -> str:
@@ -229,11 +296,11 @@ def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> d
     """One circuit for Topení: summarize()'s circuit plus each valve's room
     (<room> of climate.<room>_valve) and phase, each window's open-since and
     the valves it closes and the boiler."""
-    instance = circuit["instance"]
     [c] = summarize([circuit], states, devices)["heating"]["circuits"]
-    attrs = (states.get(f"sensor.heating_valves_{instance}") or {}).get("attributes")
-    phases = attrs.get("phases") if isinstance(attrs, dict) else None
-    phases = phases if isinstance(phases, dict) else {}
+    attrs = (states.get(entity(circuit, "valves")) or {}).get("attributes")
+    valve_phases = attrs.get("phases") if isinstance(attrs, dict) else None
+    valve_phases = valve_phases if isinstance(valve_phases, dict) else {}
+    known = phases()
     names = {}
     # The names the owner gave (#49), for editing: "" = HA's own name shows
     own = {
@@ -246,9 +313,9 @@ def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> d
         v["own_name"] = own.get(eid, "")
         room = eid.split(".", 1)[-1]
         v["room"] = room.removesuffix("_valve") if room.endswith("_valve") else ""
-        phase = phases.get(eid)
+        phase = valve_phases.get(eid)
         phase = phase[0] if isinstance(phase, list) and phase else None
-        v["phase"] = phase if phase in PHASES else "normal"
+        v["phase"] = phase if phase in known else "normal"
         names[eid] = v["name"]
     # summarize() keeps every window in order, so they pair with the report's.
     for w, reported in zip(c["windows"], _items(circuit.get("windows")), strict=True):
@@ -260,7 +327,7 @@ def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> d
         w["own_name"] = _name(reported.get("name"))
         w["valve_ids"] = _ids(reported.get("valves"))
     # room thermometers (heating 1.21.0-beta.3): the report's groups, live temperature and humidity
-    live = (states.get(f"sensor.heating_rooms_{instance}") or {}).get("attributes")
+    live = (states.get(entity(circuit, "rooms")) or {}).get("attributes")
     live = (
         live.get("rooms") if isinstance(live, dict) and isinstance(live.get("rooms"), dict) else {}
     )
@@ -283,7 +350,7 @@ def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> d
                 "valves": [names.get(e, e) for e in valve_ids],
             }
         )
-    attrs = (states.get(f"binary_sensor.heating_state_{instance}") or {}).get("attributes")
+    attrs = (states.get(entity(circuit, "state")) or {}).get("attributes")
     url = _local_path(attrs.get("url") if isinstance(attrs, dict) else None)
     return {
         **c,
@@ -294,110 +361,14 @@ def detail(circuit: dict, states: dict[str, dict], devices: dict[str, str]) -> d
         "rooms": rooms if "rooms" in circuit else None,
         "outdoor": _outdoor(states),
         "boiler": {
-            "relay": (states.get(f"switch.boiler_{instance}") or {}).get("state"),
-            "overrun": _num(
-                (states.get(f"input_number.heating_bypass_overrun_{instance}") or {}).get("state")
-            ),
+            "relay": (states.get(entity(circuit, "boiler_relay")) or {}).get("state"),
+            "overrun": _num((states.get(entity(circuit, "bypass_overrun")) or {}).get("state")),
         },
     }
 
 
-# heating.save's device changes (homecraftcz/homecraft#1011): the owner adds and
-# removes valves, windows and room thermometers; Homecraft checks them against
-# HA's inventory, this only their shape and the circuit's own keys.
-DEVICE_FIELDS = (
-    "valves_add",
-    "valves_remove",
-    "windows_add",
-    "windows_remove",
-    "rooms_add",
-    "rooms_remove",
-)
-ENTITY = re.compile(r"(climate|binary_sensor|sensor)\.[a-z0-9_]{1,200}")
+# A window sensor heating sees (heating.jinja); candidates() marks the others
 WINDOW_ID = re.compile(r"binary_sensor\.[a-z0-9_]+?_window_sensor(_\d+)?")
-ADD_PREFIX = {"valves_add": "climate.", "windows_add": "binary_sensor.", "rooms_add": "sensor."}
-
-
-def _entity_list(value: object, what: str, prefix: str = "") -> list[str]:
-    if (
-        not isinstance(value, list)
-        or len(value) > 200
-        or not all(
-            isinstance(v, str) and ENTITY.fullmatch(v) and v.startswith(prefix) for v in value
-        )
-    ):
-        raise ValueError(f"{what}: a list of {prefix or 'entity'} IDs")
-    return list(dict.fromkeys(value))
-
-
-def device_changes(body: dict, circuit: dict) -> dict:
-    """The device keys of a heating.save body, checked; ValueError."""
-    valves = {v.get("entity_id") for v in _items(circuit.get("valves"))}
-    groups = {
-        "windows_remove": {w.get("key") for w in _items(circuit.get("windows"))},
-        "rooms_remove": {r.get("key") for r in _items(circuit.get("rooms"))},
-    }
-    out: dict = {}
-    if "valves_remove" in body:
-        out["valves_remove"] = _entity_list(body["valves_remove"], "valves_remove", "climate.")
-        if not set(out["valves_remove"]) <= valves:
-            raise ValueError("valves_remove: valves of this circuit")
-    if "valves_add" in body:
-        out["valves_add"] = _entity_list(body["valves_add"], "valves_add", "climate.")
-    after = (valves - set(out.get("valves_remove", []))) | set(out.get("valves_add", []))
-    for key in ("windows_remove", "rooms_remove"):
-        if key in body:
-            picked = body[key]
-            if not isinstance(picked, list) or not all(isinstance(k, str) for k in picked):
-                raise ValueError(f"{key}: a list of keys")
-            if not set(picked) <= groups[key]:
-                raise ValueError(f"{key}: of this circuit")
-            out[key] = list(dict.fromkeys(picked))
-    for key in ("windows_add", "rooms_add"):
-        if key not in body:
-            continue
-        adds = body[key]
-        if not isinstance(adds, list) or len(adds) > 50:
-            raise ValueError(f"{key}: a list")
-        out[key] = []
-        for a in adds:
-            if not isinstance(a, dict) or not set(a) <= {"sensor", "name", "valves"}:
-                raise ValueError(f"{key}: sensor, name and valves")
-            [sensor] = _entity_list([a.get("sensor")], f"{key}.sensor", ADD_PREFIX[key])
-            if key == "windows_add" and not WINDOW_ID.fullmatch(sensor):
-                raise ValueError(f"{key}.sensor: binary_sensor.<room>_window_sensor")
-            item = {
-                "sensor": sensor,
-                "valves": _entity_list(a.get("valves", []), f"{key}.valves", "climate."),
-            }
-            if not set(item["valves"]) <= after:
-                raise ValueError(f"{key}.valves: valves of this circuit")
-            name = a.get("name", "")
-            if not isinstance(name, str) or len(name.strip()) > 100:
-                raise ValueError(f"{key}.name: text of at most 100 characters")
-            if name.strip():
-                item["name"] = name.strip()
-            out[key].append(item)
-    if "rooms" in body:
-        changes = body["rooms"]
-        rooms = groups["rooms_remove"]
-        if not isinstance(changes, dict) or not changes or not set(changes) <= rooms:
-            raise ValueError("rooms: rooms of this circuit")
-        out["rooms"] = {}
-        for key, change in changes.items():
-            if not isinstance(change, dict) or not change or not set(change) <= {"name", "valves"}:
-                raise ValueError(f"rooms.{key}: name and/or valves")
-            r = {}
-            if "name" in change:
-                if not isinstance(change["name"], str) or len(change["name"].strip()) > 100:
-                    raise ValueError(f"rooms.{key}.name: text of at most 100 characters")
-                r["name"] = change["name"].strip()
-            if "valves" in change:
-                r["valves"] = _entity_list(change["valves"], f"rooms.{key}.valves", "climate.")
-                if not set(r["valves"]) <= after:
-                    raise ValueError(f"rooms.{key}.valves: valves of this circuit")
-            out["rooms"][key] = r
-    return out
 
 
 async def candidates(circuit: dict, circuits: list) -> dict:

@@ -506,7 +506,7 @@ async def start(
 
 async def _gateways_sensor(instance: str) -> dict:
     """HA's sensor.heating_gateways_<circuit>; policy.OpError not_found / HA's."""
-    eid = f"sensor.heating_gateways_{instance}"
+    eid = house.circuit_entity(instance, "gateways")
     headers = {"Authorization": f"Bearer {settings.SUPERVISOR_TOKEN}"}
     try:
         async with aiohttp.ClientSession(headers=headers, timeout=selfcheck.TIMEOUT) as http:

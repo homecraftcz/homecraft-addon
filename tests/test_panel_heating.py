@@ -232,14 +232,7 @@ def test_save_sends_heating_save(run_panel, agent, monkeypatch):
     assert asked == [
         (
             "heating.save",
-            {
-                **body,
-                "title": "Přízemí",
-                "windows": {
-                    "w1": {"name": "Okno", "valves": ["climate.bathroom_valve"]},
-                    "w2": {"valves": []},
-                },
-            },
+            {**body, "title": "Přízemí"},
         )
     ]
     audit.flush()
@@ -252,21 +245,17 @@ def test_save_sends_heating_save(run_panel, agent, monkeypatch):
     [
         {"instance": C1},  # nothing to save
         {"instance": C1, "valve_names": {}},
-        {"instance": C1, "windows": {}},
+        {"instance": C1, "windows_remove": []},
         {"instance": C1, "title": "  "},
         {"instance": C1, "heading": ""},
         {"instance": "heating_circuit_9", "title": "X"},
         {"instance": C1, "title": "X", "parameters": {}},
         {"instance": C1, "title": "x" * 101},
         {"instance": C1, "heading": 5},
-        {"instance": C1, "valve_names": {"climate.other": "X"}},
-        {"instance": C1, "valve_names": ["climate.bathroom_valve"]},
         {"instance": C1, "valve_names": {"climate.bathroom_valve": None}},
-        {"instance": C1, "windows": {"w9": {"name": "X"}}},
-        {"instance": C1, "windows": {"w1": {}}},
-        {"instance": C1, "windows": {"w1": {"name": "X", "sensors": []}}},
-        {"instance": C1, "windows": {"w1": {"valves": ["climate.gone"]}}},
-        {"instance": C1, "windows": {"w1": {"valves": "climate.bathroom_valve"}}},
+        {"instance": C1, "windows": {"w1": {"name": "x" * 256}}},
+        {"instance": C1, "valves_add": ["climate.x"] * 201},
+        {"instance": C1, "rooms": {"a": {"b": {"c": {"d": []}}}}},  # too deep
         ["not", "an", "object"],
     ],
 )
@@ -489,50 +478,27 @@ ROOMS_CIRCUIT = {
 }  # fmt: skip
 
 
-def test_device_changes_pass_checked():
+def test_device_changes_go_to_homecraft_as_sent(run_panel, agent, monkeypatch):
+    """Which devices may be added or removed Homecraft checks (homecraft-addon#76)."""
+    asked = []
+
+    async def ask(op, payload, timeout):
+        asked.append(payload)
+        return {"status": "success"}
+
     body = {
-        "valves_add": ["climate.hall_valve", "climate.hall_valve"],
+        "instance": C1,
+        "valves_add": ["climate.hall_valve"],
         "valves_remove": ["climate.bathroom_valve"],
-        "windows_add": [{"sensor": "binary_sensor.hall_window_sensor", "name": " Chodba ",
+        "windows_add": [{"sensor": "binary_sensor.hall_window_sensor", "name": "Chodba",
                          "valves": ["climate.hall_valve"]}],
         "windows_remove": ["w1"],
         "rooms_add": [{"sensor": "sensor.hall_ht_temperature"}],
         "rooms_remove": ["bath_ht"],
         "rooms": {"bath_ht": {"name": "Koupelna dole", "valves": ["climate.hall_valve"]}},
     }  # fmt: skip
-    assert house.device_changes(body, ROOMS_CIRCUIT) == {
-        "valves_add": ["climate.hall_valve"],
-        "valves_remove": ["climate.bathroom_valve"],
-        "windows_add": [{"sensor": "binary_sensor.hall_window_sensor", "name": "Chodba",
-                         "valves": ["climate.hall_valve"]}],
-        "windows_remove": ["w1"],
-        "rooms_add": [{"sensor": "sensor.hall_ht_temperature", "valves": []}],
-        "rooms_remove": ["bath_ht"],
-        "rooms": {"bath_ht": {"name": "Koupelna dole", "valves": ["climate.hall_valve"]}},
-    }  # fmt: skip
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"valves_add": ["switch.x"]},
-        {"valves_add": "climate.x"},
-        {"valves_remove": ["climate.other"]},
-        {"windows_remove": ["w9"]},
-        {"rooms_remove": ["nope"]},
-        {"windows_add": [{"sensor": "sensor.x_temperature"}]},
-        {"rooms_add": [{"sensor": "binary_sensor.x"}]},
-        {"windows_add": [{"sensor": "binary_sensor.x_window_sensor", "valves": ["climate.other"]}]},
-        {"windows_add": [{"sensor": "binary_sensor.front_door"}]},  # heating would never see it
-        {"rooms_add": [{"sensor": "sensor.x", "extra": 1}]},
-        {"rooms": {"bath_ht": {"valves": ["climate.gone"]}}},
-        {"rooms": {"nope": {"name": "X"}}},
-        {"valves_add": ["climate.X Y"]},
-    ],
-)
-def test_device_changes_refused(body):
-    with pytest.raises(ValueError):
-        house.device_changes(body, ROOMS_CIRCUIT)
+    [(status, _)] = run_panel(_save_scenario(monkeypatch, agent, [body], ask))
+    assert status == 200 and asked == [body]
 
 
 def test_candidates(monkeypatch):

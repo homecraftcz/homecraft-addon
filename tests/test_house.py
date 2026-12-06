@@ -85,14 +85,64 @@ def test_threshold_helper_and_outdoor_source():
     states = _by_id(
         [
             *STATES,
-            _state(house.LOW_BATTERY_HELPER, "20.0"),
-            _state(house.OUTDOOR_HELPER, "sensor.outside"),
+            _state(house.FALLBACK_HELPERS["low_battery_threshold"], "20.0"),
+            _state(house.FALLBACK_HELPERS["outdoor_source"], "sensor.outside"),
             _state("sensor.outside", "-3.5"),
         ]
     )
     got = house.summarize(CIRCUITS, states, _devices())
     assert [b["name"] for b in got["low_batteries"]] == ["Koupelna"]
     assert got["heating"]["outdoor"] == -3.5
+
+
+def test_names_from_the_report_win_over_the_fallbacks():
+    """homecraftcz/homecraft#1076: Homecraft names heating's entities; one that is
+    not an entity ID falls back."""
+    circuit = {
+        **CIRCUITS[0],
+        "entities": {
+            "state": "binary_sensor.demand_c1",
+            "valves": "sensor.phases_c1",
+            "rooms": 5,
+            "gateways": "input_text.not_a_sensor",
+        },
+    }
+    features.save(
+        {
+            "features": [
+                {
+                    "name": "Topení",
+                    "circuits": [circuit],
+                    "entities": {
+                        "low_battery_threshold": "input_number.battery_limit",
+                        "outdoor_source": "bad id/../x",
+                    },
+                    "defaults": {"low_battery_threshold": 5, "outdoor_source": "sensor.outer"},
+                    "phases": ["boost"],
+                }
+            ]
+        }
+    )
+    states = _by_id(
+        [
+            *[s for s in STATES if not s["entity_id"].startswith("binary_sensor.heating_state")],
+            _state("binary_sensor.demand_c1", "on"),
+            _state("input_number.battery_limit", "15"),
+            _state("sensor.outer", "-1"),
+            _state("sensor.phases_c1", "1", phases={"climate.bathroom": ["boost"]}),
+        ]
+    )
+    got = house.summarize([circuit], states, _devices())
+    assert got["heating"]["circuits"][0]["heating"] is True
+    assert [b["battery"] for b in got["low_batteries"]] == [12.0]
+    assert got["heating"]["outdoor"] == -1.0  # empty source helper: the reported default
+    d = house.detail(circuit, states, _devices())
+    assert d["valves"][0]["phase"] == "boost"
+    assert house.entity(circuit, "rooms") == "sensor.heating_rooms_heating_circuit_1"
+    assert house.entity(circuit, "gateways") == "sensor.heating_gateways_heating_circuit_1"
+    assert house.helper("outdoor_source") == house.FALLBACK_HELPERS["outdoor_source"]
+    assert house.circuit_entity("heating_circuit_1", "state") == "binary_sensor.demand_c1"
+    assert house.circuit_entity("other", "gateways") == "sensor.heating_gateways_other"
 
 
 def test_missing_and_malformed_data_does_not_break():
