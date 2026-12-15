@@ -124,7 +124,14 @@ def test_integration_steps_pass():
     ]
     if not entries:
         pytest.skip(f"no HFB library at {HFB}")
-    assert {d for d, _ in entries} == {"sql", "speedtestdotnet", "ping", "holiday", "systemmonitor"}
+    assert {d for d, _ in entries} == {
+        "sql",
+        "speedtestdotnet",
+        "ping",
+        "holiday",
+        "systemmonitor",
+        "onvif",
+    }
     for domain, entry in entries:
         for step in entry["steps"]:
             # lan: the user's own LAN device (homecraft#938), listed on the Síť tab
