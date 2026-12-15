@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.35.0
+
+- new: Config flow integrace ONVIF pro kamery (homecraftcz/homecraft#1140).
+  Homecraft pošle jen jméno streamu go2rtc (a port), adresu kamery,
+  uživatele a heslo doplní doplněk z RTSP zdroje streamu v `go2rtc.yaml`.
+  Homecraft adresu nevolí, takže heslo nejde poslat jinam, a údaje nevidí:
+  odpovědi flow ONVIF dostane bez formuláře. Opakované založení stejné
+  kamery v HA přepíše uložené údaje aktuálními z go2rtc.
+
 ## 0.34.0
 
 - improved: Topení čte názvy entit, helperů a fází hlavic ze souhrnu, který

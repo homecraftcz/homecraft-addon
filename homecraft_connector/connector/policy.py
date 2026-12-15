@@ -424,6 +424,14 @@ FLOW_FIELDS = {
         "url": lambda v: v == FRIGATE_URL,
         "validate_ssl": lambda v: isinstance(v, bool),
     },
+    # cameras (homecraft#1140): manual setup of a go2rtc stream's camera; the
+    # Connector puts in host and login from go2rtc.yaml (onvif.configure_body)
+    "onvif": {
+        "auto": lambda v: v is False,
+        "name": _text,
+        "stream": _text,
+        "port": lambda v: type(v) is int and 0 < v < 65536,
+    },
     # no db_url: the recorder's database only
     "sql": {
         "name": _text,

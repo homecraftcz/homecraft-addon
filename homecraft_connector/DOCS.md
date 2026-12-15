@@ -489,6 +489,10 @@ nový port, volby doplňku) odmítne s `refused_content`. Přes ingress Frigate
 smí jen `GET /api/version`, `GET /api/config/raw`, `POST /api/config/save`
 a `POST /api/restart`. Config flow integrace Frigate jen s adresou
 `http://ccab4aaf-frigate:5000` (a `validate_ssl`), bez jména a hesla.
+Config flow integrace ONVIF (kamery, homecraftcz/homecraft#1140) jen ručně
+(`auto: false`) a se jménem streamu go2rtc: adresu kamery, uživatele a heslo
+doplní doplněk z RTSP zdroje streamu v `go2rtc.yaml`. Homecraft adresu nevolí
+a údaje nevidí: odpovědi flow ONVIF dostane bez formuláře (`data_schema`).
 Config flow kterékoli integrace smí Homecraft jen založit (`{"handler"}`),
 nikdy přenastavit nebo znovu ověřit existující záznam (`entry_id`, `source`).
 Info doplňku (`/addons/<slug>/info`) dostane Homecraft bez voleb doplňku
