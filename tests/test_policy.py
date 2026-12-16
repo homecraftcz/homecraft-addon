@@ -45,6 +45,7 @@ FRIGATE_REPO = "https://github.com/blakeblackshear/frigate-hass-addons"
 WS_ALLOWED = [
     {"type": "get_states"},
     {"id": 3, "type": "config_entries/update", "entry_id": "01J", "pref_disable_polling": True},
+    {"type": "config_entries/update", "entry_id": "01J", "title": "cam_bedroom"},
     {"type": "get_config"},
     {"type": "lovelace/config/save", "config": {}},
     {"type": "lovelace/dashboards/list"},
@@ -162,7 +163,8 @@ WS_REFUSED = [
     None,
     {"type": "config_entries/update", "entry_id": "01J", "pref_disable_polling": False},
     {"type": "config_entries/update", "entry_id": "01J", "pref_disable_new_entities": True},
-    {"type": "config_entries/update", "entry_id": "01J", "title": "x"},
+    {"type": "config_entries/update", "entry_id": "01J", "title": 1},
+    {"type": "config_entries/update", "entry_id": "01J"},
     "get_states",
     {},
     {"type": 1},

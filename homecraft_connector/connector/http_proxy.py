@@ -134,6 +134,7 @@ class HttpProxy:
     def __init__(self, session: aiohttp.ClientSession) -> None:
         self._session = session
         self._flows: dict[str, str] = {}  # config flows this connection started -> handler
+        self._onvif_fields: dict[str, set[str] | None] = {}  # ONVIF flow -> its form's fields
 
     async def core(self, method: str, path: str) -> dict:
         """A core REST call the agent makes itself (config.packages_include), not
@@ -168,7 +169,9 @@ class HttpProxy:
                 if not policy.flow_step_allowed(handler, body, lan_hosts):
                     raise refused
                 if handler == "onvif":
-                    data = await asyncio.to_thread(onvif.configure_body, json.loads(body or b"{}"))
+                    data = await asyncio.to_thread(
+                        onvif.configure_body, json.loads(body or b"{}"), self._onvif_fields.get(ref)
+                    )
                     body = json.dumps(data).encode()
             elif method == "POST":
                 host = policy.flow_step_host(body)
@@ -185,7 +188,10 @@ class HttpProxy:
             self._track_flow(result, json.loads(body or b"{}")["handler"])
         elif kind == "flow" and (method == "DELETE" or _flow_done(result)):
             self._flows.pop(ref, None)
+            self._onvif_fields.pop(ref, None)
         if kind == "flow" and handler == "onvif":
+            if ref in self._flows:
+                self._onvif_fields[ref] = onvif.fields(result)
             result = onvif.scrub(result)
         return result
 

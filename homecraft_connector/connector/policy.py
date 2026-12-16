@@ -344,9 +344,14 @@ def ws_allowed(msg: object) -> bool:
     if m := re.fullmatch(r"([a-z_]+)/([a-z_]+)", t):
         if m.group(1) in HELPER_DOMAINS and m.group(2) in HELPER_VERBS:
             return True
-    if t == "config_entries/update":  # ha_integration_applicator: polling off, nothing else
-        return set(msg) <= {"id", "type", "entry_id", "pref_disable_polling"} and (
-            msg.get("pref_disable_polling") is True and isinstance(msg.get("entry_id"), str)
+    if t == "config_entries/update":  # ha_integration_applicator: polling off, a title
+        changes = set(msg) - {"id", "type", "entry_id"}
+        return (
+            bool(changes)
+            and changes <= {"pref_disable_polling", "title"}
+            and isinstance(msg.get("entry_id"), str)
+            and msg.get("pref_disable_polling", True) is True
+            and _text(msg.get("title", "x"))
         )
     if t == "marketplace/warning/accept":  # the add-on user accepts Marketplace's notice
         return set(msg) == {"id", "type"}
