@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.35.1
+
+- fix: Integrace ONVIF na HA 2026.12 skončila chybou 400: HA z formuláře
+  odebral název kamery. Doplněk ho pošle jen tehdy, když ho formulář má.
+- improved: Homecraft smí přejmenovat záznam integrace (titulek), aby
+  kameru ONVIF poznal podle jména streamu.
+
 ## 0.35.0
 
 - new: Config flow integrace ONVIF pro kamery (homecraftcz/homecraft#1140).

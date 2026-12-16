@@ -43,6 +43,10 @@ def test_configure_body_takes_host_and_login_from_go2rtc(go2rtc):
         "password": "p:ss",
     }
     assert onvif.configure_body({"stream": "cam_bedroom", "port": 80})["port"] == 80
+    # HA 2026.12 has no `name` in the form (400 on an extra key); older HA requires it
+    step = {"name": "x", "stream": "cam_bedroom"}
+    assert "name" not in onvif.configure_body(step, {"host", "port", "username", "password"})
+    assert onvif.configure_body(step, {"name", "host", "port"})["name"] == "x"
     for stream in ("cam_cloud", "cam_env", "missing"):
         with pytest.raises(OpError) as e:
             onvif.configure_body({"stream": stream})
@@ -150,10 +154,9 @@ def test_proxy_onvif_flow(go2rtc, monkeypatch):
             await runner.cleanup()
 
     asyncio.run(scenario())
-    assert got == [
+    assert got == [  # the configure form has no `name` (HA 2026.12): none sent
         {"auto": False},
         {
-            "name": "Ložnice",
             "host": "10.0.0.6",
             "port": 2020,
             "username": "me@x",

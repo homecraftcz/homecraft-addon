@@ -22,10 +22,12 @@ def _sources(stream: object) -> list:
     return stream if isinstance(stream, list) else [stream]
 
 
-def configure_body(data: dict) -> dict:
+def configure_body(data: dict, fields: set[str] | None = None) -> dict:
     """A step `{name, stream[, port]}` -> the `configure` step of HA's ONVIF
     flow, with host, username and password of the stream's first `rtsp://`
-    source that has a login. Other steps (`{auto: false}`) stay as they are."""
+    source that has a login. Other steps (`{auto: false}`) stay as they are.
+    `fields`: the configure form's fields, when known; HA 2026.12 dropped
+    `name` from it (the device's model instead) and refuses it with a 400."""
     if "stream" not in data:
         return data
     try:
@@ -40,14 +42,28 @@ def configure_body(data: dict) -> dict:
             login = urllib.parse.unquote(url.username or ""), urllib.parse.unquote(url.password)
             if any("${" in v for v in login):
                 raise _refused(f"stream {name}: přihlášení je proměnná prostředí")
-            return {
+            body = {
                 "name": data.get("name", name),
                 "host": url.hostname,
                 "port": data.get("port", 2020),  # Tapo
                 "username": login[0],
                 "password": login[1],
             }
+            if fields is not None and "name" not in fields:
+                del body["name"]
+            return body
     raise _refused(f"stream {name} nemá v {FILE} zdroj rtsp:// s přihlášením")
+
+
+def fields(result: dict) -> set[str] | None:
+    """The field names of the form in a flow answer; None if it has none."""
+    try:
+        schema = json.loads(base64.b64decode(result["body_b64"])).get("data_schema")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if not isinstance(schema, list):
+        return None
+    return {f["name"] for f in schema if isinstance(f, dict) and isinstance(f.get("name"), str)}
 
 
 def scrub(result: dict) -> dict:
