@@ -12,7 +12,7 @@ import time
 import aiohttp
 from yarl import URL
 
-from . import content, network_devices, policy, settings
+from . import content, network_devices, onvif, policy, settings
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +167,9 @@ class HttpProxy:
                 lan_hosts = network_devices.hosts() if handler == "ping" else frozenset()
                 if not policy.flow_step_allowed(handler, body, lan_hosts):
                     raise refused
+                if handler == "onvif":
+                    data = await asyncio.to_thread(onvif.configure_body, json.loads(body or b"{}"))
+                    body = json.dumps(data).encode()
             elif method == "POST":
                 host = policy.flow_step_host(body)
                 if host is False or (host is not None and not await _host_allowed(host)):
@@ -182,6 +185,8 @@ class HttpProxy:
             self._track_flow(result, json.loads(body or b"{}")["handler"])
         elif kind == "flow" and (method == "DELETE" or _flow_done(result)):
             self._flows.pop(ref, None)
+        if kind == "flow" and handler == "onvif":
+            result = onvif.scrub(result)
         return result
 
     async def _check_config(self, route: str, body: bytes | None) -> None:
