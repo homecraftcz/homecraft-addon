@@ -147,6 +147,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
   box-shadow: inset 0 0 0 1px var(--hfb-border); }
 .chip[aria-pressed="true"] { background: var(--hfb-text); color: var(--hfb-card); box-shadow: none; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip.on { background: var(--info-tint); color: var(--info); box-shadow: none; }
+.chip.gone { text-decoration: line-through; opacity: .6; }
+.chip.addc { background: transparent; border: 1px dashed var(--hfb-border); color: var(--hfb-accent); box-shadow: none; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; padding: 8px 10px;
+  border-radius: 10px; background: var(--hfb-card); }
 .tbl { display: flex; flex-direction: column; }
 .tr { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 4px;
   border-top: 1px solid var(--hfb-border); align-items: center; font-size: 13px; }
@@ -304,6 +309,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
   <nav class="nav" aria-label="Sekce">
     <a href="#home"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z"/></svg><span class="lbl">Domů</span></a>
     <a href="#heating"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2Z"/></svg><span class="lbl">Topení</span><span class="n" id="heatingCount" hidden></span></a>
+    <a href="#automations" id="navAuto" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg><span class="lbl">Automatizace</span></a>
     <a href="#remote"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg><span class="lbl">Vzdálený přístup</span></a>
     <a href="#devices"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="lbl">Zařízení v síti</span></a>
     <a href="#security"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9L10,17Z"/></svg><span class="lbl">Homecraft a bezpečnost</span></a>
@@ -471,6 +477,23 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
   </div>
   </div>
   <!-- Vzdálený přístup (#50) -->
+  <!-- Automatizace (homecraft#1164): the owner's device lists of rules Homecraft reported -->
+  <div data-tab="automations" class="stack" hidden>
+    <section class="card" aria-labelledby="autoH">
+      <div class="hd"><div class="grow"><h2 class="t" id="autoH">Automatizace</h2>
+        <div class="s">Co nastavil technik. Zařízení tady přidáte nebo odeberete, ostatní mění technik.</div></div></div>
+      <div class="rows" id="autoRows"></div>
+      <p class="help" id="autoEmpty">Homecraft vám zatím nenastavil žádnou automatizaci, ve které můžete měnit zařízení.</p>
+      <p class="help">Nové zařízení musí být spárované v Home Assistantu. Po uložení ho Homecraft ověří a nasadí.</p>
+    </section>
+    <div id="autoMsg" class="msg" role="status"></div>
+    <div class="bar" id="autoBar" role="region" aria-label="Neuložené změny automatizací" hidden>
+      <div class="grow"><b id="autoCount"></b> <span id="autoWhat"></span><div class="s2" id="autoNote"></div></div>
+      <button type="button" class="sf" id="autoDiscard">Zahodit</button>
+      <button type="button" class="primary" id="autoSave">Uložit</button>
+    </div>
+  </div>
+
   <div data-tab="remote" class="stack" hidden>
   <div class="msg err" id="raLoadMsg" role="status"></div>
   <section class="card" id="raOff" aria-labelledby="raOffH" hidden>
@@ -870,6 +893,7 @@ function renderSystemLog(sl) {
 async function refreshStatus() {
   const s = await call("GET", "api/status");
   status = s;
+  if (typeof renderAutoBar === "function") renderAutoBar();  // the bar says why Uložit is off
   renderSave();
   $("haName").textContent = s.ha_name || "";
   $("haNameSep").hidden = !s.ha_name;
@@ -1231,6 +1255,200 @@ function renderFeatures() {
     : "Souhrn pošle Homecraft po připojení a po každém Apply.";
 }
 
+// --- Automatizace (homecraft#1164): the owner adds / removes devices in a rule's lists.
+// Everything comes from Homecraft: the lists (features.report `rules`), the devices to
+// offer (feature.candidates), the check, save and Apply (feature.save). The panel shows.
+const autoDrafts = {};   // "assignment/instance" -> {add: {param: [id]}, remove: {param: [id]}}
+const autoNames = {};    // entity id -> name, from Homecraft's candidates
+let autoAdd = null;      // {key, param, items: null | [...] | {error}, pick}
+let autoSaving = false;
+
+const autoRules = () => (feats.features || []).flatMap((f) =>
+  Array.isArray(f.rules) ? f.rules.filter((r) => r && typeof r.instance === "string")
+    .map((r) => ({ ...r, assignment: f.assignment, feature: f.name })) : []);
+const autoKey = (r) => r.assignment + "/" + r.instance;
+const autoDraft = (k) => autoDrafts[k] ??= { add: {}, remove: {} };
+
+function autoChip(text, cls, onclick, label) {
+  const b = mk("button", "chip " + (cls || ""), text);
+  b.type = "button";
+  b.disabled = autoSaving;
+  if (label) b.setAttribute("aria-label", label);
+  b.onclick = onclick;
+  return b;
+}
+
+async function openAutoAdd(r, list) {
+  const k = autoKey(r);
+  autoAdd = { key: k, param: list.param, items: null, pick: "" };
+  renderAutomations();
+  try {
+    const got = await call("POST", "api/features/candidates", { assignment: r.assignment, instance: r.instance, param: list.param });
+    if (autoAdd && autoAdd.key === k && autoAdd.param === list.param) autoAdd.items = got.items || [];
+    for (const it of got.items || []) autoNames[it.id] = it.name;
+  } catch (e) {
+    if (autoAdd && autoAdd.key === k) autoAdd.items = { error: e.message };
+  }
+  renderAutomations();
+}
+
+function autoListBox(r, list) {
+  const k = autoKey(r);
+  const d = autoDrafts[k] || { add: {}, remove: {} };
+  const removed = d.remove[list.param] || [];
+  const added = d.add[list.param] || [];
+  const box = mk("div", "stack sm");
+  box.append(line(list.label, "lbl"));
+  const chips = mk("div", "chips");
+  for (const it of list.items || []) {
+    const gone = removed.includes(it.id);
+    const name = it.name || autoNames[it.id] || it.id;
+    chips.append(autoChip(name + (gone ? " · odebrat" : " ✕"), gone ? "gone" : "", () => {
+      const rm = autoDraft(k).remove[list.param] ??= [];
+      if (gone) rm.splice(rm.indexOf(it.id), 1); else rm.push(it.id);
+      renderAutomations();
+    }, (gone ? "Ponechat " : "Odebrat ") + name));
+  }
+  for (const id of added) {
+    chips.append(autoChip((autoNames[id] || id) + " · nové ✕", "on", () => {
+      const a = autoDraft(k).add[list.param];
+      a.splice(a.indexOf(id), 1);
+      renderAutomations();
+    }, "Zrušit přidání " + (autoNames[id] || id)));
+  }
+  const open = autoAdd && autoAdd.key === k && autoAdd.param === list.param;
+  if (!open) chips.append(autoChip("+ Přidat", "addc", () => openAutoAdd(r, list), "Přidat do seznamu " + list.label));
+  box.append(chips);
+  const left = (list.items || []).length - removed.length + added.length;
+  if (list.required && left === 0) box.append(line("Aspoň jedno musí zůstat.", "m warn"));
+  if (open) {
+    const f = mk("div", "addf");
+    const sel = mk("select");
+    const items = Array.isArray(autoAdd.items) ? autoAdd.items.filter((it) => !added.includes(it.id)) : null;
+    sel.append(new Option(autoAdd.items && autoAdd.items.error ? "Nepodařilo se načíst"
+      : !items ? "Načítám…" : items.length ? "Vyberte…" : "Home Assistant nemá nic dalšího, co sem patří.", ""));
+    for (const it of items || []) {
+      const used = Array.isArray(it.used_in) && it.used_in.length ? " · i v " + it.used_in.join(", ") : "";
+      sel.append(new Option(it.name + " (" + it.id + ")" + used, it.id));
+    }
+    sel.disabled = !items || !items.length || autoSaving;
+    sel.value = autoAdd.pick;
+    sel.onchange = () => { autoAdd.pick = sel.value; renderAutomations(); };
+    f.append(field(list.label, sel));
+    if (autoAdd.items && autoAdd.items.error) f.append(line(autoAdd.items.error, "m warn"));
+    const btns = mk("div", "btns");
+    const ok = mk("button", "primary", "Přidat");
+    ok.type = "button";
+    ok.disabled = !autoAdd.pick || autoSaving;
+    ok.onclick = () => {
+      (autoDraft(k).add[list.param] ??= []).push(autoAdd.pick);
+      autoAdd = null;
+      renderAutomations();
+    };
+    const cancel = mk("button", "sf", "Zavřít");
+    cancel.type = "button";
+    cancel.onclick = () => { autoAdd = null; renderAutomations(); };
+    btns.append(ok, cancel);
+    f.append(btns);
+    box.append(f);
+  }
+  return box;
+}
+
+function autoRow(r) {
+  const row = mk("div", "row");
+  row.style.flexDirection = "column";
+  row.style.alignItems = "stretch";
+  const head = mk("div");
+  head.append(line(r.title || r.instance, "n"), line(r.feature || "", "m"));
+  row.append(head);
+  for (const list of r.lists || []) if (list && typeof list.param === "string") row.append(autoListBox(r, list));
+  if (Array.isArray(r.settings) && r.settings.length) {
+    const kv = mk("div", "kv");
+    for (const s of r.settings) kv.append(mk("span", "m", s.label), mk("span", "", s.value));
+    row.append(kv, line("Nastavení pravidla mění technik, tady jen přehled.", "help"));
+  }
+  return row;
+}
+
+// [[rule, {add, remove}]] that change something, and the words for the bar
+function autoPending() {
+  const out = [];
+  const what = [];
+  for (const r of autoRules()) {
+    const d = autoDrafts[autoKey(r)];
+    if (!d) continue;
+    const add = Object.fromEntries(Object.entries(d.add).filter(([, v]) => v.length));
+    const remove = Object.fromEntries(Object.entries(d.remove).filter(([, v]) => v.length));
+    if (!Object.keys(add).length && !Object.keys(remove).length) continue;
+    out.push([r, { add, remove }]);
+    const n = Object.values(add).flat().length + Object.values(remove).flat().length;
+    what.push((r.title || r.instance) + " (" + n + ")");
+  }
+  return [out, what];
+}
+
+function renderAutomations() {
+  const rules = autoRules();
+  $("navAuto").hidden = !rules.length;
+  $("autoEmpty").hidden = rules.length > 0;
+  $("autoRows").replaceChildren(...rules.map(autoRow));
+  renderAutoBar();
+}
+
+// only the bar: the status poll must not rebuild the rows (an open device picker would close)
+function renderAutoBar() {
+  const [pending, what] = autoPending();
+  const n = pending.reduce((a, [, c]) => a + Object.values(c.add).flat().length + Object.values(c.remove).flat().length, 0);
+  $("autoBar").hidden = !n && !autoSaving;
+  $("autoCount").textContent = n + plural(n, " změna", " změny", " změn");
+  $("autoWhat").textContent = what.length ? "· " + what.join(", ") : "";
+  const blocked = !status ? "" : status.paused ? "Spojení s Homecraftem je vypnuté – uložit půjde, až ho zapnete."
+    : !status.connected ? "Homecraft teď není připojený – uložit půjde, až bude zase online." : "";
+  $("autoNote").textContent = autoSaving ? "Nasazuji…" : blocked || "Po uložení je Homecraft nasadí do Home Assistantu, trvá to asi minutu.";
+  $("autoSave").disabled = autoSaving || !!blocked || !n;
+  $("autoDiscard").disabled = autoSaving;
+}
+
+$("autoDiscard").onclick = () => {
+  for (const k of Object.keys(autoDrafts)) delete autoDrafts[k];
+  autoAdd = null;
+  show("autoMsg", "");
+  renderAutomations();
+};
+$("autoSave").onclick = async () => {
+  const [pending] = autoPending();
+  if (!pending.length || autoSaving) return;
+  autoSaving = true;
+  show("autoMsg", "");
+  renderAutomations();
+  const before = feats.received_at;
+  let saved = 0;
+  let error = null;
+  try {
+    for (const [r, c] of pending) {  // one rule at a time: Homecraft applies each feature from a clean state
+      await call("POST", "api/features/save", { assignment: r.assignment, instance: r.instance, ...c });
+      delete autoDrafts[autoKey(r)];
+      saved++;
+    }
+  } catch (e) {
+    error = e;  // Homecraft's Czech sentence; the unsaved rest stays
+  }
+  // Homecraft answers once deployed; the new lists come with its next features.report (30 s at most)
+  for (let i = 0; saved && i < 15 && feats.received_at === before; i++) {
+    await new Promise((ok) => setTimeout(ok, 2000));
+    await refreshFeatures().catch(() => {});
+  }
+  const late = saved && feats.received_at === before ? " Nové seznamy se ukážou, až je Homecraft pošle." : "";
+  if (error) show("autoMsg", (saved ? "Uloženo " + saved + " z " + pending.length + " pravidel. " : "") + error.message + late, true);
+  else {
+    show("autoMsg", "Uloženo a nasazeno." + late);
+    $("autoMsg").className = "msg ok";
+  }
+  autoSaving = false;
+  renderAutomations();
+};
+
 async function refreshFeatures() {
   const f = await call("GET", "api/features");
   const json = JSON.stringify(f);
@@ -1238,6 +1456,7 @@ async function refreshFeatures() {
   lastFeats = json;
   feats = f;
   renderFeatures();
+  renderAutomations();
   renderDevices();  // the Používá column
   renderBoilerSource();
 }

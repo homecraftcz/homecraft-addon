@@ -135,7 +135,11 @@ def _feature(f: object) -> dict:
         known["circuits"] = _capped(f["circuits"])
     if isinstance(f.get("settings"), dict):  # tailscale (#945)
         known["settings"] = _capped(f["settings"])
-    return {**_unknown(f, set(known) | {"circuits", "settings"}), **known}
+    if isinstance(
+        f.get("rules"), list
+    ):  # owner lists (feature.save, homecraft#1164): one level deeper
+        known["rules"] = _capped(f["rules"])
+    return {**_unknown(f, set(known) | {"circuits", "settings", "rules"}), **known}
 
 
 def validate(report: object) -> dict:

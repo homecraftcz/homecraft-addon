@@ -1,5 +1,13 @@
 # Changelog
 
+## Nevydáno
+
+- new: Záložka **Automatizace**: majitel přidá nebo odebere zařízení
+  (světla, vypínače, pohybová čidla) v pravidlech, kde to technik dovolil;
+  nabídku zařízení a ověření dělá Homecraft (`feature.candidates`,
+  `feature.save`, homecraftcz/homecraft#1164). Nastavení pravidla je jen
+  k přečtení.
+
 ## 0.35.2
 
 - improved: **Co máte od Homecraftu** na Domů ukazuje jen features, které si
