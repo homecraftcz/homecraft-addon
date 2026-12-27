@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.2
+
+- improved: **Co máte od Homecraftu** na Domů ukazuje jen features, které si
+  majitel nastaví sám (topení, vzdálený přístup); ostatní nastavuje technik
+  v Homecraftu.
+
 ## 0.35.1
 
 - fix: Integrace ONVIF na HA 2026.12 skončila chybou 400: HA z formuláře
