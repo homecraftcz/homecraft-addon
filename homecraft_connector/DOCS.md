@@ -86,8 +86,9 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
     vypnuto („Nastavuje technik“);
   - **Zařízení v síti**: počet, druhy a nová zařízení ze skenu.
 
-  Dále seznam **Co máte od Homecraftu** (verze, stav; u topení a vzdáleného
-  přístupu **Nastavit**, ostatní „jen přehled“), karta **Váš technik** (kdo
+  Dále seznam **Co máte od Homecraftu** (jen features, které si majitel
+  nastaví sám: topení a vzdálený přístup, s verzí, stavem a **Nastavit**),
+  karta **Váš technik** (kdo
   naposledy spustil Apply, poslední změna, operace za 24 h a odmítnuté, odkaz
   **Co Homecraft dělal**) a **Aktualizace**, jen když nějaká čeká.
 - **Topení**: vlevo okruhy z Homecraftu (počet hlavic, topí / útlum) a odkaz
@@ -278,8 +279,9 @@ a dlaždice jdou pod sebe. Panel má světlý i tmavý vzhled podle systému.
   s tlačítkem **Aktualizovat znovu**. Položku, kterou Homecraft nenabízí, nebo
   druhé kliknutí do 5 s Homecraft nenainstaluje a jen pošle aktuální seznam.
   Při vypnutém spojení s Homecraftem jsou tlačítka zakázaná a nic se nepošle.
-- **Co máte od Homecraftu** (na **Domů**): co Homecraft nainstaloval do Home
-  Assistantu, jen pro čtení. Řádek feature: název, instance, verze (a dostupná
+- **Co máte od Homecraftu** (na **Domů**): features od Homecraftu, které si
+  majitel nastaví sám v panelu (podle `id`: topení, vzdálený přístup; ostatní
+  se nezobrazí, nastavuje je technik). Řádek feature: název, instance, verze (a dostupná
   novější), čas posledního Apply, stav **běží** / **aktualizace čeká na
   technika** / **chyba doplňku** (s hláškou),
   soubory (`packages/hfb_*.yaml`) a síťová zařízení, která používá (ta jsou
