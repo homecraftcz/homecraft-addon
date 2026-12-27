@@ -1,6 +1,6 @@
 # Changelog
 
-## Nevydáno
+## 0.36.0
 
 - new: Záložka **Automatizace**: majitel přidá nebo odebere zařízení
   (světla, vypínače, pohybová čidla) v pravidlech, kde to technik dovolil;
