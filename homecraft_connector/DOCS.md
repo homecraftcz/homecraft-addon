@@ -62,7 +62,8 @@ Panel je dostupný jen přes Home Assistant (ingress), nikde jinde neposlouchá.
 Mluví k majiteli domu: v hlavičce je logo Homecraft, název domu (název
 Home Assistantu, `location_name`; přejmenování se projeví do 10 minut)
 a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#devices`,
-`#security`; staré odkazy `#overview` a `#features` vedou na **Domů**,
+`#security`; šestá **Automatizace**, `#automations`, jen když Homecraft nějakou
+nahlásí; staré odkazy `#overview` a `#features` vedou na **Domů**,
 `#network` na **Zařízení v síti** a `#audit` na **Homecraft a bezpečnost**):
 
 - **Domů**: při odpojení banner **Homecraft teď nemůže do domu** (bez
@@ -180,6 +181,21 @@ a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#device
   **Co dělá technik**: hlavice, okna a čidla, místnosti, kotel
   a rozvrhy (rozvrhy, programy a teploty mění majitel na kartě topení v HA).
   Stav se čte živě z HA, když je záložka otevřená (každých 30 s).
+- **Automatizace** (homecraftcz/homecraft#1164): pravidla, u kterých technik
+  dovolil majiteli měnit zařízení (seznamy označené v knihovně `owner: edit`,
+  např. světla, vypínače a pohybová čidla automatizací světel). Co ukázat,
+  posílá Homecraft v souhrnu features (`rules`: pravidlo, seznamy s čipy
+  zařízení, nastavení pravidla jako text). Křížek u čipu odebere zařízení
+  a **+ Přidat** nabídne zařízení z HA, která vybere Homecraft
+  (`POST /api/features/candidates` → `feature.candidates`; u zařízení, které
+  už je v jiném pravidle, je jeho název). Nastavení pravidla je jen
+  k přečtení, mění ho technik. **Uložit** pošle změny po pravidlech do
+  Homecraftu (`POST /api/features/save` → `feature.save`, nejvýš 50 změn,
+  jen nahlášené pravidlo a seznam); ten je ověří (zařízení v HA, zapnuté,
+  správný druh, povinný seznam nezůstane prázdný), uloží a nasadí jen tuto
+  feature, a když má technik rozpracované změny, odmítne. Hlášku Homecraftu
+  panel ukáže, jak je. V auditu je `feature.save` (feature/pravidlo, bez
+  zařízení).
 - **Vzdálený přístup** (Tailscale): návod, jak přidat další telefon nebo
   počítač. Zapnutý je, když je v HA nainstalovaný doplněk Tailscale (kdokoli
   ho nainstaloval). Údaje bere z doplňku: stav, verzi a volby ze Supervisoru,

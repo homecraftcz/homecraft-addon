@@ -23,6 +23,7 @@ anyway, so the nonce is against other origins and blind requests."""
 import asyncio
 import json
 import logging
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -572,6 +573,87 @@ def _by_instance(check: Callable[[web.Request, object], dict]) -> Callable:
     return checked
 
 
+# Automatizace (homecraft#1164): the owner's device lists of a feature instance, as
+# Homecraft reported them (features.report `rules`). Homecraft offers the devices
+# (feature.candidates) and checks, saves and applies (feature.save); the add-on
+# only checks the shape and that the lists are reported ones.
+ENTITY_ID = re.compile(r"[a-z_]+\.[a-z0-9_]{1,200}")
+FEATURE_CHANGES_MAX = 50
+
+
+def _rule(body: object) -> tuple[dict, dict]:
+    """(the reported feature, its instance's rule) of a body's assignment and instance."""
+    if not isinstance(body, dict):
+        raise ValueError("an object")
+    for f in features.load()["features"]:
+        if f.get("assignment") == body.get("assignment") and isinstance(f.get("rules"), list):
+            for rule in f["rules"]:
+                if isinstance(rule, dict) and rule.get("instance") == body.get("instance"):
+                    return f, rule
+    raise ValueError("assignment / instance: not a reported rule")
+
+
+def _lists(rule: dict) -> set[str]:
+    return {x.get("param") for x in rule.get("lists") or [] if isinstance(x, dict)}
+
+
+def _candidates_payload(request: web.Request, body: object) -> tuple[dict, str]:
+    f, rule = _rule(body)
+    if body.get("param") not in _lists(rule):
+        raise ValueError("param: a list of this rule")
+    payload = {k: body[k] for k in ("assignment", "instance", "param")}
+    return payload, f"{body['assignment']}/{body['instance']}"
+
+
+def _feature_save_payload(request: web.Request, body: object) -> tuple[dict, str]:
+    f, rule = _rule(body)
+    if not set(body) <= {"assignment", "instance", "add", "remove"}:
+        raise ValueError("assignment, instance, add, remove")
+    payload: dict = {"assignment": body["assignment"], "instance": body["instance"]}
+    for key in ("add", "remove"):
+        changes = body.get(key, {})
+        if not isinstance(changes, dict) or not set(changes) <= _lists(rule):
+            raise ValueError(f"{key}: lists of this rule")
+        for param, ids in changes.items():
+            if (
+                not isinstance(ids, list)
+                or len(ids) > FEATURE_CHANGES_MAX
+                or not all(isinstance(i, str) and ENTITY_ID.fullmatch(i) for i in ids)
+            ):
+                raise ValueError(f"{key}.{param}: entity IDs")
+        if changes:
+            payload[key] = changes
+    if not payload.get("add") and not payload.get("remove"):
+        raise ValueError("nothing to save")
+    return _with_user(request, payload), f"{body['assignment']}/{body['instance']}"
+
+
+async def _feature_candidates(request: web.Request) -> web.Response:
+    """Automatizace › + Přidat: Homecraft's devices for the list (feature.candidates)."""
+    done = await _ask_homecraft(
+        request, "feature.candidates", _candidates_payload, ASK_TIMEOUT, SAVE_ERRORS,
+        "Zařízení se nepodařilo načíst",
+    )  # fmt: skip
+    if isinstance(done, web.Response):
+        return done
+    items = done[1].get("items")
+    return web.json_response({"ok": True, "items": items if isinstance(items, list) else []})
+
+
+async def _feature_save(request: web.Request) -> web.Response:
+    """Automatizace › Uložit: the owner's device changes go to Homecraft as
+    feature.save, which checks, saves and applies that feature (or refuses)."""
+    done = await _ask_homecraft(
+        request, "feature.save", _feature_save_payload, SAVE_TIMEOUT, SAVE_ERRORS,
+        "Uložení se nepovedlo",
+    )  # fmt: skip
+    if isinstance(done, web.Response):
+        return done
+    target, result = done
+    logger.info("Zařízení %s uložena z panelu (%s)", target, result.get("status"))
+    return web.json_response({"ok": True, "status": result.get("status")})
+
+
 async def _heating_save(request: web.Request) -> web.Response:
     """Topení › Uložit (#49): the owner's names and window valves go to Homecraft
     as heating.save, which saves the circuit and applies heating (or refuses).
@@ -925,6 +1007,8 @@ def make_app(client: Client, pairing_code: str, verification_code: str) -> web.A
     app.router.add_get("/api/house", _house)
     app.router.add_get("/api/heating", _heating)
     app.router.add_post("/api/heating/save", _heating_save)
+    app.router.add_post("/api/features/candidates", _feature_candidates)
+    app.router.add_post("/api/features/save", _feature_save)
     app.router.add_get("/api/heating/candidates", _heating_candidates)
     app.router.add_post("/api/heating/advise", _heating_advise)
     app.router.add_post("/api/heating/advice/apply", _heating_advice_apply)
