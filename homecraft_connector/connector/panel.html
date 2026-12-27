@@ -893,7 +893,7 @@ function renderSystemLog(sl) {
 async function refreshStatus() {
   const s = await call("GET", "api/status");
   status = s;
-  if (typeof renderAutomations === "function") renderAutomations();  // the bar says why Uložit is off
+  if (typeof renderAutoBar === "function") renderAutoBar();  // the bar says why Uložit is off
   renderSave();
   $("haName").textContent = s.ha_name || "";
   $("haNameSep").hidden = !s.ha_name;
@@ -1393,6 +1393,11 @@ function renderAutomations() {
   $("navAuto").hidden = !rules.length;
   $("autoEmpty").hidden = rules.length > 0;
   $("autoRows").replaceChildren(...rules.map(autoRow));
+  renderAutoBar();
+}
+
+// only the bar: the status poll must not rebuild the rows (an open device picker would close)
+function renderAutoBar() {
   const [pending, what] = autoPending();
   const n = pending.reduce((a, [, c]) => a + Object.values(c.add).flat().length + Object.values(c.remove).flat().length, 0);
   $("autoBar").hidden = !n && !autoSaving;
@@ -1418,24 +1423,30 @@ $("autoSave").onclick = async () => {
   show("autoMsg", "");
   renderAutomations();
   const before = feats.received_at;
+  let saved = 0;
+  let error = null;
   try {
     for (const [r, c] of pending) {  // one rule at a time: Homecraft applies each feature from a clean state
       await call("POST", "api/features/save", { assignment: r.assignment, instance: r.instance, ...c });
       delete autoDrafts[autoKey(r)];
+      saved++;
     }
-    // the new lists come with Homecraft's next features.report: wait for it (30 s at most)
-    for (let i = 0; i < 15 && feats.received_at === before; i++) {
-      await new Promise((ok) => setTimeout(ok, 2000));
-      await refreshFeatures().catch(() => {});
-    }
-    $("autoMsg").textContent = "Uloženo a nasazeno.";
-    $("autoMsg").className = "msg ok";
   } catch (e) {
-    show("autoMsg", e.message, true);  // Homecraft's Czech sentence; the unsaved rest stays
-  } finally {
-    autoSaving = false;
-    renderAutomations();
+    error = e;  // Homecraft's Czech sentence; the unsaved rest stays
   }
+  // Homecraft answers once deployed; the new lists come with its next features.report (30 s at most)
+  for (let i = 0; saved && i < 15 && feats.received_at === before; i++) {
+    await new Promise((ok) => setTimeout(ok, 2000));
+    await refreshFeatures().catch(() => {});
+  }
+  const late = saved && feats.received_at === before ? " Nové seznamy se ukážou, až je Homecraft pošle." : "";
+  if (error) show("autoMsg", (saved ? "Uloženo " + saved + " z " + pending.length + " pravidel. " : "") + error.message + late, true);
+  else {
+    show("autoMsg", "Uloženo a nasazeno." + late);
+    $("autoMsg").className = "msg ok";
+  }
+  autoSaving = false;
+  renderAutomations();
 };
 
 async function refreshFeatures() {
