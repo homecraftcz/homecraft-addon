@@ -57,6 +57,9 @@ WS_TYPES = frozenset(
         "marketplace/repositories/list",
         # Tailscale feature: the subnet to advertise, from HA's adapters (homecraft M55)
         "network",
+        # homecraft#1188: HA users and sidebar panels for the per-user layout (read only)
+        "config/auth/list",
+        "get_panels",
     }
 )
 # HACS / Marketplace integrations features require (homecraft#786, #25): HACS or

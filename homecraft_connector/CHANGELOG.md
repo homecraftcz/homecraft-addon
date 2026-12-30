@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.37.0
+
+- new: Homecraft smí přečíst seznam uživatelů HA a položek sidebaru (jen
+  čtení) pro rozvržení podle uživatele (homecraftcz/homecraft#1188).
+
 ## 0.36.0
 
 - new: Záložka **Automatizace**: majitel přidá nebo odebere zařízení
