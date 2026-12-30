@@ -418,6 +418,11 @@ v rozvrhech okruhu; to hlídá Homecraft. Kontrola doplňku je pro něj stejná
 jako pro jiné `scheduler.edit`: přepínač rozvrhu `switch.*` a v akcích jen
 `climate.set_temperature` na entitách `climate.*`.
 
+Seznam uživatelů HA a položek sidebaru smí Homecraft jen přečíst
+(`config/auth/list`, `get_panels`), aby mohl nastavit rozvržení podle
+uživatele. Na uživatelích nic nemění: zakládání, úpravy a mazání uživatelů
+doplněk odmítne.
+
 Seznam síťových zařízení ze záložky **Zařízení v síti** smí Homecraft jen přečíst
 (`network_devices.get`): adresy, URL, MAC a poznámky, žádná hesla. Požadavek
 nese název feature, která adresu potřebuje; ten se zapíše do auditu.

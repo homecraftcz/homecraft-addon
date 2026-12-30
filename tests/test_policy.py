@@ -44,6 +44,8 @@ SET_TEMP = {
 FRIGATE_REPO = "https://github.com/blakeblackshear/frigate-hass-addons"
 WS_ALLOWED = [
     {"type": "get_states"},
+    {"type": "config/auth/list"},
+    {"type": "get_panels"},
     {"id": 3, "type": "config_entries/update", "entry_id": "01J", "pref_disable_polling": True},
     {"type": "config_entries/update", "entry_id": "01J", "title": "cam_bedroom"},
     {"type": "get_config"},
@@ -161,6 +163,10 @@ def note(service="create", **data):
 
 WS_REFUSED = [
     None,
+    {"type": "config/auth/update", "user_id": "u1", "name": "x"},
+    {"type": "config/auth/create", "name": "x"},
+    {"type": "config/auth/delete", "user_id": "u1"},
+    {"type": "config/auth_provider/homeassistant/create", "user_id": "u1", "username": "x"},
     {"type": "config_entries/update", "entry_id": "01J", "pref_disable_polling": False},
     {"type": "config_entries/update", "entry_id": "01J", "pref_disable_new_entities": True},
     {"type": "config_entries/update", "entry_id": "01J", "title": 1},
