@@ -25,6 +25,17 @@ def svc(domain, service, **extra):
     return {"type": "call_service", "domain": domain, "service": service, **extra}
 
 
+USER_ID = "9a1f0c2d4b8e4f6a8c3d2e1f0a9b8c7d"
+
+
+def layout(service, data=None, return_response=None, target=None, **fields):
+    """A user_layout call; keyword fields go into service_data."""
+    extra = {"return_response": return_response, "target": target}
+    extra = {k: v for k, v in extra.items() if v is not None}
+    data = {"user_id": USER_ID, **fields} if data is None else data
+    return svc("user_layout", service, id=9, service_data=data, **extra)
+
+
 def edit(*actions, **overrides):
     data = {
         "entity_id": "switch.schedule_abcd",
@@ -46,6 +57,12 @@ WS_ALLOWED = [
     {"type": "get_states"},
     {"type": "config/auth/list"},
     {"type": "get_panels"},
+    {"id": 9, "type": "hacs/repository/download", "repository": "1518740817", "version": "v0.1.0"},
+    layout("get", return_response=True),
+    layout("set"),
+    layout("set", default_panel="dashboard-tablet", panel_order=["energy", "map"]),
+    layout("set", default_panel=None, hidden_panels=[]),
+    layout("set", default_panel=""),
     {"id": 3, "type": "config_entries/update", "entry_id": "01J", "pref_disable_polling": True},
     {"type": "config_entries/update", "entry_id": "01J", "title": "cam_bedroom"},
     {"type": "get_config"},
@@ -163,6 +180,23 @@ def note(service="create", **data):
 
 WS_REFUSED = [
     None,
+    {**HACS_DL, "repository": "1518740817", "version": "v0.2.0"},
+    layout("get"),  # no return_response
+    layout("get", return_response=False),
+    layout("get", data={"user_id": USER_ID, "default_panel": "x"}),
+    layout("set", data={"user_id": USER_ID, "is_admin": True}),
+    layout("set", target={"entity_id": "x"}),
+    layout("set", return_response=True),
+    layout("set", data={"user_id": "u1"}),
+    layout("set", data={"user_id": USER_ID.upper()}),
+    layout("set", data={"default_panel": "x"}),
+    layout("set", default_panel="config/users"),
+    layout("set", default_panel=1),
+    layout("set", panel_order="energy"),
+    layout("set", panel_order=["Energy"]),
+    layout("set", hidden_panels=["x"] * 101),
+    layout("reset"),
+    layout("set", data="x"),
     {"type": "config/auth/update", "user_id": "u1", "name": "x"},
     {"type": "config/auth/create", "name": "x"},
     {"type": "config/auth/delete", "user_id": "u1"},

@@ -71,6 +71,7 @@ HACS_PINNED = {
     "286186485": "v3.3.9",  # nielsfaber/scheduler-component
     "194140521": "v3.4.2",  # thomasloven/hass-browser_mod
     "311536795": "v5.15.7",  # blakeblackshear/frigate-hass-integration (homecraft#968)
+    "1518740817": "v0.1.0",  # eMalinos/ha-user-layout (homecraft#1188)
 }
 # Per registry, the verbs ha_registry_applicators, config_file_applicator and
 # the inventory send.
@@ -107,6 +108,9 @@ RELOAD_SERVICES = frozenset(
 SCHEDULE_SERVICES = frozenset({"climate.set_temperature"})
 # #746 card update notices: only Homecraft's own notifications, only these fields.
 NOTIFICATION_ID_RE = re.compile(r"homecraft_[a-z0-9_-]+")
+# user_layout (homecraft#1188): an HA user id and sidebar panel url_paths
+USER_ID_RE = re.compile(r"[0-9a-f]{32}")
+PANEL_RE = re.compile(r"[a-z0-9_-]+")
 NOTIFICATION_FIELDS = {
     "create": {"notification_id", "message", "title"},
     "dismiss": {"notification_id"},
@@ -328,6 +332,39 @@ def _notification_allowed(service: str, msg: dict) -> bool:
     )
 
 
+def _panels(v: object) -> bool:
+    return (
+        isinstance(v, list)
+        and len(v) <= 100
+        and all(isinstance(p, str) and PANEL_RE.fullmatch(p) for p in v)
+    )
+
+
+def _user_layout_allowed(service: str, msg: dict) -> bool:
+    """`user_layout.get` (response only) and `.set`: one user's default panel and
+    sidebar, never anything else."""
+    data = msg.get("service_data")
+    base = {"id", "type", "domain", "service", "service_data"}
+    if not isinstance(data, dict) or not isinstance(uid := data.get("user_id"), str):
+        return False
+    if not USER_ID_RE.fullmatch(uid):
+        return False
+    if service == "get":
+        return (
+            set(msg) <= base | {"return_response"}
+            and msg.get("return_response") is True
+            and set(data) == {"user_id"}
+        )
+    if service != "set" or not set(msg) <= base:
+        return False
+    if not set(data) <= {"user_id", "default_panel", "panel_order", "hidden_panels"}:
+        return False
+    panel = data.get("default_panel")  # None or "" clears the user's choice
+    if panel not in (None, "") and not (isinstance(panel, str) and PANEL_RE.fullmatch(panel)):
+        return False
+    return all(_panels(data[k]) for k in ("panel_order", "hidden_panels") if k in data)
+
+
 def _card_resource_allowed(msg: dict, keys: set[str]) -> bool:
     """A Lovelace resource of Homecraft's own cards: a module at CARD_URL_RE."""
     if not set(msg) <= {"id", "type", *keys} or msg.get("res_type") != "module":
@@ -382,6 +419,8 @@ def ws_allowed(msg: object) -> bool:
             return False
         if domain == "persistent_notification":
             return _notification_allowed(service, msg)
+        if domain == "user_layout":
+            return _user_layout_allowed(service, msg)
         if (domain, service) == ("scheduler", "edit"):
             return _schedule_edit_allowed(msg.get("service_data"))
         return service in RELOAD_SERVICES and "service_data" not in msg and "target" not in msg
