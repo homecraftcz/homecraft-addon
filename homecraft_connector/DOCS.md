@@ -423,6 +423,13 @@ Seznam uživatelů HA a položek sidebaru smí Homecraft jen přečíst
 uživatele. Na uživatelích nic nemění: zakládání, úpravy a mazání uživatelů
 doplněk odmítne.
 
+Výchozí dashboard a sidebar uživatelů nastavuje Homecraft přes integraci
+User Layout (`user_layout.set`, `user_layout.get`). Doplněk pustí jen ID
+uživatele HA, výchozí panel a pořadí a skryté položky sidebaru (názvy panelů
+`[a-z0-9_-]`, nejvýš 100 v seznamu); prázdný výchozí panel vrátí systémové
+výchozí. Oprávnění uživatelů tím Homecraft nemění, jiné služby integrace
+doplněk odmítne.
+
 Seznam síťových zařízení ze záložky **Zařízení v síti** smí Homecraft jen přečíst
 (`network_devices.get`): adresy, URL, MAC a poznámky, žádná hesla. Požadavek
 nese název feature, která adresu potřebuje; ten se zapíše do auditu.
@@ -455,8 +462,8 @@ rozběhnutou úlohu nezastaví, jen nedovolí novou.
 
 Integrace z Marketplace / HACS: doplněk smí přečíst seznam repozitářů
 (`marketplace/repositories/list`, `hacs/repositories/list`) a nechat
-Marketplace nebo HACS stáhnout jen Scheduler component, Browser Mod a Frigate
-v připnuté verzi (tag vydání: v3.3.9, v3.4.2, v5.15.7). Repozitáře i tagy jsou pevně
+Marketplace nebo HACS stáhnout jen Scheduler component, Browser Mod, Frigate a
+User Layout v připnuté verzi (tag vydání: v3.3.9, v3.4.2, v5.15.7, v0.1.0). Repozitáře i tagy jsou pevně
 v kódu doplňku, kód stahuje Marketplace / HACS z GitHubu, server Homecraftu
 žádný kód nedoručuje. Doplněk nekontroluje, zda už je integrace nainstalovaná
 (instalaci posílá backend jen u chybějící).

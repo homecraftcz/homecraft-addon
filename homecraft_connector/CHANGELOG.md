@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.38.0
+
+- new: Homecraft smí nastavit uživatelům HA výchozí dashboard a sidebar přes
+  integraci User Layout (`user_layout.set`, `user_layout.get`) a nainstalovat ji
+  z Marketplace / HACS v připnuté verzi v0.1.0 (homecraftcz/homecraft#1188).
+
 ## 0.37.0
 
 - new: Homecraft smí přečíst seznam uživatelů HA a položek sidebaru (jen
