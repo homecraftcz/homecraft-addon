@@ -129,6 +129,27 @@ TAILSCALE_ROUTE_NETS = tuple(
 )
 TAILSCALE_SHARE = frozenset({"serve", "disabled"})
 
+HASSIO_NET = ipaddress.ip_network("172.30.32.0/23")
+
+
+def device_url(url: object) -> str | None:
+    """http://<private IPv4>[:port] of a LAN device (Shelly BLU gateway, Shelly
+    Wi-Fi device), or None. Homecraft or a state attribute names it, so nothing
+    else: no names, no public hosts, not the hassio network."""
+    if not isinstance(url, str):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(url)
+        ip = ipaddress.IPv4Address(parts.hostname or "")
+        port = parts.port or 80
+    except ValueError:
+        return None
+    if parts.scheme != "http" or not any(ip in n for n in TAILSCALE_ROUTE_NETS):
+        return None
+    if ip in HASSIO_NET:  # the Supervisor and add-ons, never a device
+        return None
+    return f"http://{ip}:{port}"
+
 
 def canonical(value: object) -> str:
     """Type-strict equality: `1` and `True` differ. Anything JSON cannot sort

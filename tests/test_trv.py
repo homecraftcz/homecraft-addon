@@ -61,8 +61,8 @@ def test_behind_compares_build_times():
     assert not trv._behind("", "20250101-000000/main@b")
 
 
-def test_gateway_url():
-    assert trv.gateway_url("http://192.168.1.20") == "http://192.168.1.20:80"
+def test_device_url():
+    assert policy.device_url("http://192.168.1.20") == "http://192.168.1.20:80"
     for bad in (
         "https://192.168.1.20",
         "http://172.30.32.1:8123",
@@ -71,7 +71,7 @@ def test_gateway_url():
         None,
         "http://[::1]",
     ):
-        assert trv.gateway_url(bad) is None
+        assert policy.device_url(bad) is None
 
 
 def test_sync_updates_sets_and_verifies(monkeypatch):
@@ -134,7 +134,7 @@ def test_sync_updates_sets_and_verifies(monkeypatch):
             return states[f"sensor.heating_gateways_{instance}"]
 
         monkeypatch.setattr(trv, "_gateways_sensor", fake_sensor)
-        monkeypatch.setattr(trv, "gateway_url", lambda u: u)
+        monkeypatch.setattr(policy, "device_url", lambda u: u)
         monkeypatch.setattr(trv, "POLL", 0)
         conn = client._Conn(None, None, lambda: None, None)
         started = await client._dispatch(
@@ -272,7 +272,7 @@ def test_sync_valves_waits_and_sets_only_those(monkeypatch):
             return {"attributes": {"gateways": gateways}}
 
         monkeypatch.setattr(trv, "_gateways_sensor", fake_sensor)
-        monkeypatch.setattr(trv, "gateway_url", lambda u: u)
+        monkeypatch.setattr(policy, "device_url", lambda u: u)
         monkeypatch.setattr(trv, "POLL", 0.01)
         monkeypatch.setattr(trv, "WAIT_VALVES", 0.2)
         conn = client._Conn(None, None, lambda: None, None)

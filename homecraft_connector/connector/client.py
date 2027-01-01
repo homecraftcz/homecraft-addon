@@ -26,6 +26,7 @@ from . import (
     identity,
     network_devices,
     policy,
+    shelly,
     trv,
     ws_proxy,
 )
@@ -572,8 +573,8 @@ class Client:
         reply = await self._handle(request, conn)
         refused = reply.pop("_refused", None)  # ws.send answered as HA would: its code
         error = reply.get("error")
-        if request.get("op") == "trv.status" and not error:
-            return reply  # polled during a trv job: read only, not worth an audit line
+        if request.get("op") in ("trv.status", "shelly.read") and not error:
+            return reply  # read only (trv.status polled during a job): not worth an audit line
         audit.record(
             str(request.get("op")),
             _audit_target(request),
@@ -687,6 +688,8 @@ def _audit_target(req: dict) -> str:
         return "Síť (import z Homecraftu)"
     if op in ("trv.sync", "trv.check", "trv.status"):
         return f"Hlavice {str(req.get('instance'))[:100]}"
+    if op in ("shelly.read", "shelly.write"):
+        return "Zařízení Shelly"
     return ""
 
 
@@ -727,6 +730,12 @@ async def _dispatch(op: object, req: dict, conn: _Conn) -> object:
         )
     if op == "trv.status":
         return trv.status(req["instance"])
+    if op == "shelly.read":  # Shelly Wi-Fi devices Homecraft names: their profile fields
+        async with conn.ops:
+            return await shelly.read(req["devices"])
+    if op == "shelly.write":
+        async with conn.ops:
+            return await shelly.write(req["devices"])
     raise policy.OpError("unknown_op", str(op)[:64])
 
 
