@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from aiohttp import web
 
-from connector import client, policy
+from connector import client, policy, shelly
 
 CCT = {
     "id": 0,
@@ -198,3 +198,29 @@ def test_public_or_named_url_refused(url):
 
 def test_audit_target():
     assert client._audit_target({"op": "shelly.write"}) == "Zařízení Shelly"
+
+
+def test_slow_device_is_offline_and_others_answer(monkeypatch):
+    monkeypatch.setattr(policy, "device_url", lambda u: u)
+    monkeypatch.setattr(shelly, "RPC_TIMEOUT", 0.3)  # each call fits, all three do not
+    monkeypatch.setattr(shelly, "DEVICE_TIMEOUT", 0.5)
+    calls: list = []
+
+    async def slow(request):
+        await asyncio.sleep(0.2)
+        return web.json_response({"id": 1, "result": {}})
+
+    async def scenario():
+        slow_app = web.Application()
+        slow_app.router.add_post("/rpc", slow)
+        slow_runner, slow_url = await _serve(slow_app)
+        fast_runner, fast_url = await _serve(_fake({"switch:0": {"in_mode": "flip"}}, calls))
+        devices = [{"id": "slow", "url": slow_url}, {"id": "fast", "url": fast_url}]
+        got = await client._dispatch("shelly.read", {"devices": devices}, _conn())
+        await slow_runner.cleanup()
+        await fast_runner.cleanup()
+        return got["devices"]
+
+    got = asyncio.run(scenario())
+    assert got["slow"] == {"ok": False, "error": "offline"}
+    assert got["fast"]["ok"] is True

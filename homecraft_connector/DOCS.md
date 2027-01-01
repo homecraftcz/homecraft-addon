@@ -464,7 +464,8 @@ Nastavení Shelly zařízení (`shelly.read`, `shelly.write`, v auditu **Zaříz
 Shelly**; úspěšné čtení se do auditu nezapisuje): profily zařízení
 v Homecraftu. Homecraft pošle seznam Wi-Fi zařízení Shelly (žárovky, relé)
 s adresou, doplněk je sám nehledá. Mluví jen s lokálním RPC (`http://` na
-soukromou IPv4, ne síť Supervisoru, nejvýš 100 zařízení), zařízení s heslem
+soukromou IPv4, ne síť Supervisoru, nejvýš 100 zařízení, každé volání
+nejvýš 10 s a jedno zařízení celkem nejvýš 20 s, pak je `offline`), zařízení s heslem
 vrátí chybu `auth_required`. Čte model, firmware, revizi konfigurace
 (`cfg_rev`) a jen tato pole komponent s id 0: `switch:0` stav po zapnutí
 napájení a režim vstupu, `input:0` tovární reset vypínačem, `cct:0`

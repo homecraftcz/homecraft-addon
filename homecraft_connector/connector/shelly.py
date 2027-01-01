@@ -13,7 +13,8 @@ import aiohttp
 from . import policy
 from .trv import _bool, _number
 
-RPC_TIMEOUT = 10.0
+RPC_TIMEOUT = 10.0  # one call
+DEVICE_TIMEOUT = 20.0  # all calls of one device: a hanging device never holds the rest
 MAX_DEVICES = 100
 
 
@@ -174,9 +175,16 @@ async def _device(http: aiohttp.ClientSession, device: dict) -> dict:
         return {"ok": False, "error": str(e)}
 
 
+async def _budgeted(http: aiohttp.ClientSession, device: dict) -> dict:
+    try:
+        return await asyncio.wait_for(_device(http, device), DEVICE_TIMEOUT)
+    except TimeoutError:
+        return {"ok": False, "error": "offline"}
+
+
 async def _all(devices: list[dict]) -> dict:
     async with aiohttp.ClientSession() as http:
-        results = await asyncio.gather(*(_device(http, d) for d in devices))
+        results = await asyncio.gather(*(_budgeted(http, d) for d in devices))
     return {"devices": {d["id"]: r for d, r in zip(devices, results, strict=True)}}
 
 
