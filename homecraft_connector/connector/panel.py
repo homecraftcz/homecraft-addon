@@ -6,8 +6,10 @@ the live heating on Domů (#47, read only) and Topení (#48: read, plus the
 five helpers of a circuit the owner sets; #49: names and window valves saved
 through Homecraft's heating.save; #58: Doporučení, Homecraft's heating.advise
 and heating.advice_apply; #63: Domácnost, Nechci, household.* and
-heating.advice_decline) and Vzdálený přístup (#50: a guide to add a phone, from
-the Tailscale add-on's state and a QR code of the house address).
+heating.advice_decline), Světla a relé (#94: Shelly bulbs and relays, their
+profiles and checks through Homecraft's devices.*) and Vzdálený přístup (#50: a
+guide to add a phone, from the Tailscale add-on's state and a QR code of the
+house address).
 
 Only the Supervisor's ingress proxy may talk to it (HA add-on docs: allow
 172.30.32.2, deny everyone else); CONNECTOR_DEV=1 drops that check for the
@@ -896,6 +898,96 @@ async def _heating_advice_decline(request: web.Request) -> web.Response:
     return web.json_response({**done[1], "ok": True})
 
 
+# Světla a relé (#94): devices.get / devices.check / devices.save / devices.sync
+# (homecraftcz/homecraft#1239). Homecraft reads and writes the Shelly devices
+# (through this add-on's shelly.read / shelly.write) and validates the profiles;
+# the panel checks only shape and sizes.
+LIGHTS = "Světla a relé"  # the audit target
+LIGHTS_TIMEOUT = 90.0  # Homecraft waits up to 30 s per Shelly; save and sync read and write
+PROFILES_MAX = 64 * 1024  # bytes of device_profiles' JSON
+DEVICE_ID_MAX = 64
+DEVICE_IDS_MAX = 100
+LIGHTS_GET_ERRORS = {
+    "offline": "Homecraft není připojený, nastavení zařízení teď nejde načíst.",
+    "paused": "Spojení s Homecraftem je vypnuté, nastavení zařízení teď nejde načíst.",
+    "unknown": "Homecraft neodpověděl včas, zkuste to za chvíli znovu.",
+    "unknown_op": "Tahle verze Homecraftu nastavení zařízení neumí.",
+    "not_paired": "Doplněk není spárovaný s Homecraftem.",
+    "busy": BUSY,
+}
+LIGHTS_CHECK_ERRORS = {
+    **LIGHTS_GET_ERRORS,
+    "offline": "Homecraft není připojený, zařízení teď nejde zkontrolovat.",
+    "paused": "Spojení s Homecraftem je vypnuté, zařízení teď nejde zkontrolovat.",
+}
+LIGHTS_SAVE_ERRORS = {
+    **LIGHTS_GET_ERRORS,
+    "offline": "Homecraft není připojený, nastavení teď nejde uložit.",
+    "paused": "Spojení s Homecraftem je vypnuté, nastavení teď nejde uložit.",
+    "unknown": "Spojení se přerušilo, nevíme, jestli se nastavení uložilo – zkontrolujte zařízení.",
+}
+
+
+def _lights_check_payload(request: web.Request, body: object) -> tuple[dict, str]:
+    return {}, LIGHTS
+
+
+def _lights_save_payload(request: web.Request, body: object) -> tuple[dict, str]:
+    """`{"device_profiles": {...}}`: an object of at most PROFILES_MAX bytes;
+    Homecraft checks its content. ValueError."""
+    profiles = body.get("device_profiles") if isinstance(body, dict) else None
+    if not isinstance(profiles, dict):
+        raise ValueError("device_profiles: an object")
+    if len(json.dumps(profiles, ensure_ascii=False).encode()) > PROFILES_MAX:
+        raise ValueError(f"device_profiles: at most {PROFILES_MAX // 1024} KiB")
+    return _with_user(request, {"device_profiles": profiles}), LIGHTS
+
+
+def _lights_sync_payload(request: web.Request, body: object) -> tuple[dict, str]:
+    """`{"device_ids": [...]}`: 1 to DEVICE_IDS_MAX texts of at most
+    DEVICE_ID_MAX characters. ValueError."""
+    ids = body.get("device_ids") if isinstance(body, dict) else None
+    if not isinstance(ids, list) or not 0 < len(ids) <= DEVICE_IDS_MAX:
+        raise ValueError(f"device_ids: a list of 1 to {DEVICE_IDS_MAX} IDs")
+    for i in ids:
+        _short_text(i, "device_ids", DEVICE_ID_MAX)
+    return _with_user(request, {"device_ids": ids}), LIGHTS
+
+
+async def _lights(request: web.Request) -> web.Response:
+    """Světla a relé: the profiles and the devices with their effective values, from Homecraft."""
+    try:
+        result = await request.app[CLIENT].ask("devices.get", {})
+    except AskError as e:
+        return _ask_error(e, "devices.get", LIGHTS, LIGHTS_GET_ERRORS, "Načtení se nepovedlo")
+    return web.json_response({**(result if isinstance(result, dict) else {}), "ok": True})
+
+
+def _lights_route(op: str, check: Callable, texts: dict, fallback: str) -> Callable:
+    """A Světla a relé request Homecraft carries out, its result passed on as is."""
+
+    async def handler(request: web.Request) -> web.Response:
+        done = await _ask_homecraft(request, op, check, LIGHTS_TIMEOUT, texts, fallback)
+        if isinstance(done, web.Response):
+            return done
+        if op != "devices.check":
+            logger.info("%s z panelu", op)
+        return web.json_response({**done[1], "ok": True})
+
+    return handler
+
+
+_lights_check = _lights_route(
+    "devices.check", _lights_check_payload, LIGHTS_CHECK_ERRORS, "Kontrola se nepovedla"
+)
+_lights_save = _lights_route(
+    "devices.save", _lights_save_payload, LIGHTS_SAVE_ERRORS, "Uložení se nepovedlo"
+)
+_lights_sync = _lights_route(
+    "devices.sync", _lights_sync_payload, LIGHTS_SAVE_ERRORS, "Zápis do zařízení se nepovedl"
+)
+
+
 async def _remote(request: web.Request) -> web.Response:
     """Vzdálený přístup (#50): Tailscale's state; read only. `?force=1`
     (Zkontrolovat) probes the certificate again, in the background."""
@@ -1016,6 +1108,10 @@ def make_app(client: Client, pairing_code: str, verification_code: str) -> web.A
     app.router.add_get("/api/household", _household)
     app.router.add_post("/api/household", _household_save)
     app.router.add_post("/api/household/undecline", _household_undecline)
+    app.router.add_get("/api/lights", _lights)
+    app.router.add_post("/api/lights/check", _lights_check)
+    app.router.add_post("/api/lights/save", _lights_save)
+    app.router.add_post("/api/lights/sync", _lights_sync)
     app.router.add_get("/api/remote", _remote)
     app.router.add_get("/api/remote/qr.svg", _remote_qr)
     app.router.add_get("/api/network-devices", _network_devices)

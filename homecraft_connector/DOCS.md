@@ -61,8 +61,8 @@ startu varuje v logu: **přístupový token jde po síti nešifrovaně**.
 Panel je dostupný jen přes Home Assistant (ingress), nikde jinde neposlouchá.
 Mluví k majiteli domu: v hlavičce je logo Homecraft, název domu (název
 Home Assistantu, `location_name`; přejmenování se projeví do 10 minut)
-a stav spojení. Pět záložek (odkazy `#home`, `#heating`, `#remote`, `#devices`,
-`#security`; šestá **Automatizace**, `#automations`, jen když Homecraft nějakou
+a stav spojení. Šest záložek (odkazy `#home`, `#heating`, `#lights`, `#remote`,
+`#devices`, `#security`; sedmá **Automatizace**, `#automations`, jen když Homecraft nějakou
 nahlásí; staré odkazy `#overview` a `#features` vedou na **Domů**,
 `#network` na **Zařízení v síti** a `#audit` na **Homecraft a bezpečnost**):
 
@@ -196,6 +196,23 @@ nahlásí; staré odkazy `#overview` a `#features` vedou na **Domů**,
   feature, a když má technik rozpracované změny, odmítne. Hlášku Homecraftu
   panel ukáže, jak je. V auditu je `feature.save` (feature/pravidlo, bez
   zařízení).
+- **Světla a relé** (#94): Shelly žárovky a relé, jejichž nastavení drží
+  Homecraft (profily zařízení, homecraftcz/homecraft#1239). Při prvním
+  otevření záložky panel načte profily a zařízení (`GET /api/lights` →
+  `devices.get`) a hned je zkontroluje (`POST /api/lights/check` →
+  `devices.check`; Homecraft čte zařízení přes `shelly.read`). Pilulky
+  ukážou, kolik je v pořádku, změněno v zařízení, offline, s heslem nebo
+  s chybou; odznak v navigaci je počet změněných. Vlevo žárovky a relé,
+  vpravo detail: při změně **Vrátit** zapíše hodnotu Homecraftu do zařízení
+  (`POST /api/lights/sync` → `devices.sync`, 1–100 ID) a **Ponechat** uloží
+  hodnotu ze zařízení do profilu nebo do vlastních hodnot zařízení (podle
+  přepínače **Úprava platí pro**). Pole, která vyžaduje pravidlo světla, jsou
+  zamčená. Karta **Profily** upraví profil na místě a přidá nový. Neuložené
+  změny ukáže spodní pruh; **Uložit a nahrát** pošle celé profily
+  (`POST /api/lights/save` → `devices.save`, nejvýš 64 KiB) a Homecraft je
+  uloží a zapíše do dotčených zařízení hned, bez Planu. Homecraft čeká na
+  zařízení až 30 s, panel tedy 90 s. V auditu je `devices.*` s cílem
+  „Světla a relé“.
 - **Vzdálený přístup** (Tailscale): návod, jak přidat další telefon nebo
   počítač. Zapnutý je, když je v HA nainstalovaný doplněk Tailscale (kdokoli
   ho nainstaloval). Údaje bere z doplňku: stav, verzi a volby ze Supervisoru,

@@ -276,6 +276,21 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
 .qrrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .qrrow .help { flex: 1 1 180px; }
 .qr { width: 132px; height: 132px; border-radius: 12px; background: #fff; flex: none; }
+/* Světla a relé (#94) */
+.grp { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--hfb-text-2);
+  display: flex; align-items: center; gap: 6px; margin: 6px 2px 0; }
+.circ .pill { min-height: 22px; padding: 0 8px; font-size: 11px; }
+.field.lock { background: transparent; box-shadow: inset 0 0 0 1px var(--hfb-border); }
+.field .req { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--info); }
+.field .x { background: transparent; box-shadow: none; color: var(--hfb-text-2); min-height: 28px; padding: 0 6px; }
+.seg.w { width: 280px; max-width: 100%; }
+select.w { width: 250px; max-width: 100%; }
+.scope { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.scope .l { font-size: 13px; color: var(--hfb-text-2); flex: 1; }
+.row .chev { color: var(--hfb-text-2); transition: transform .15s; }
+.row.on .chev { transform: rotate(90deg); }
+.row .editor .field { background: var(--hfb-card); }
+.row .editor .field.lock { background: transparent; }
 @media (max-width: 760px) {
   main { padding: 16px 16px 32px; gap: 14px; }
   .split, .home, .heatgrid, .halves { grid-template-columns: minmax(0, 1fr); }
@@ -310,6 +325,7 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
     <a href="#home"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z"/></svg><span class="lbl">Domů</span></a>
     <a href="#heating"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2Z"/></svg><span class="lbl">Topení</span><span class="n" id="heatingCount" hidden></span></a>
     <a href="#automations" id="navAuto" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg><span class="lbl">Automatizace</span></a>
+    <a href="#lights"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M12 7v5"/></svg><span class="lbl">Světla a relé</span><span class="n" id="lightsCount" hidden></span></a>
     <a href="#remote"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg><span class="lbl">Vzdálený přístup</span></a>
     <a href="#devices"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="lbl">Zařízení v síti</span></a>
     <a href="#security"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9L10,17Z"/></svg><span class="lbl">Homecraft a bezpečnost</span></a>
@@ -491,6 +507,37 @@ dialog.small { width: min(440px, calc(100vw - 32px)); }
       <div class="grow"><b id="autoCount"></b> <span id="autoWhat"></span><div class="s2" id="autoNote"></div></div>
       <button type="button" class="sf" id="autoDiscard">Zahodit</button>
       <button type="button" class="primary" id="autoSave">Uložit</button>
+    </div>
+  </div>
+
+  <!-- Světla a relé (#94): Shelly bulbs and relays through Homecraft's devices.* -->
+  <div data-tab="lights" class="stack" hidden>
+    <section class="card" aria-labelledby="ltH">
+      <div class="hd">
+        <span class="dot run"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M12 7v5"/></svg></span>
+        <div class="grow"><h2 class="t" id="ltH">Světla a relé</h2>
+          <div class="s">Nastavení Shelly žárovek a relé drží Homecraft. Po resetu nebo ruční změně ho vrátíte jedním tlačítkem.<span id="ltChecked"></span></div></div>
+        <div class="btns"><button type="button" class="sf" id="ltCheck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>Zkontrolovat</button></div>
+      </div>
+      <div class="chips" id="ltChips" hidden></div>
+      <div id="ltMsg" class="msg" role="status"></div>
+    </section>
+    <div class="grid heatgrid" id="ltMain" hidden>
+      <div class="side" id="ltList"></div>
+      <section class="card" id="ltDetail" aria-label="Vybrané zařízení"></section>
+    </div>
+    <section class="card" id="ltProfCard" aria-labelledby="ltProfH" hidden>
+      <div class="hd"><div class="grow"><h2 class="t" id="ltProfH">Profily</h2><div class="s">Výchozí profil dostane každé nové zařízení daného druhu.</div></div>
+        <button type="button" class="sf" id="ltNewProf">+ Nový profil</button></div>
+      <div id="ltNewForm"></div>
+      <div class="rows" id="ltProfiles"></div>
+      <p class="help" id="ltProfEmpty">Zatím žádný profil. Bez profilu má každé zařízení jen vlastní hodnoty.</p>
+    </section>
+    <div id="ltSaveMsg" class="msg" role="status"></div>
+    <div class="bar" id="ltBar" role="region" aria-label="Neuložené změny nastavení zařízení" hidden>
+      <div class="grow"><span id="ltWhat"></span><div class="s2" id="ltNote"></div></div>
+      <button type="button" class="sf" id="ltDiscard">Zrušit</button>
+      <button type="button" class="primary" id="ltSave">Uložit a nahrát</button>
     </div>
   </div>
 
@@ -895,6 +942,7 @@ async function refreshStatus() {
   status = s;
   if (typeof renderAutoBar === "function") renderAutoBar();  // the bar says why Uložit is off
   renderSave();
+  renderLtBar();
   $("haName").textContent = s.ha_name || "";
   $("haNameSep").hidden = !s.ha_name;
   $("version").textContent = s.version;
@@ -3187,6 +3235,640 @@ $("netScanAdd").onclick = async () => {
   }
   renderDevices();
 };
+
+// --- Světla a relé (#94): Homecraft's devices.* through /api/lights*. The panel keeps a draft of
+// the device profiles; Uložit a nahrát sends it whole (devices.save), Vrátit writes one device (devices.sync).
+// The fields Homecraft keeps in line per kind (homecraft device_profiles.FIELDS, frontend FIELD_SPECS), in
+// the order of the approved design; `short` for the summaries and the bar.
+const LT_FIELDS = {
+  bulb: [
+    { field: "transition", label: "Přechod jasu", short: "přechod", help: "jak dlouho se rozsvěcí a zhasíná",
+      control: "seg", options: [0, 0.5, 1, 3], unit: "s" },
+    { field: "min_brightness", label: "Nejnižší jas při zapnutí", short: "nejnižší jas", help: "aby žárovka nesvítila jen nepatrně",
+      control: "select", options: [1, 3, 5, 10, 20, 30, 50], unit: "%" },
+    { field: "night_mode", label: "Noční režim žárovky", short: "noční režim", help: "vlastní jas v noci; obvykle to řeší pravidlo",
+      control: "switch" },
+    { field: "initial_state", label: "Po zapnutí proudu", short: "po zapnutí proudu", help: "co udělá po výpadku proudu",
+      control: "select", options: ["off", "on", "restore_last"] },
+  ],
+  relay: [
+    { field: "initial_state", label: "Po zapnutí proudu", short: "po zapnutí proudu", help: "co udělá po výpadku proudu",
+      control: "select", options: ["off", "on", "restore_last", "match_input"] },
+    { field: "in_mode", label: "Vstup vypínače", short: "vstup", help: "jak vypínač ovládá relé",
+      control: "select", options: ["momentary", "follow", "flip", "detached", "cycle", "activate"] },
+    { field: "factory_reset", label: "Tovární reset vypínačem", short: "reset vypínačem",
+      help: "5× přepnutí vypínače během minuty relé resetuje", control: "switch" },
+  ],
+};
+const LT_VALUES = { on: "zapnuto", off: "vypnuto", restore_last: "jako předtím", match_input: "podle vypínače",
+  momentary: "tlačítko", follow: "podle vypínače", flip: "přepnout", detached: "odpojený", cycle: "cyklicky", activate: "aktivovat" };
+const LT_KIND = {
+  bulb: { one: "žárovka", few: "žárovky", many: "žárovek", in: "v žárovce", to: "do žárovky", only: "Jen tuto žárovku",
+    group: "Žárovky", many2: "víc žárovek", gen1: "žárovky", genN: "žárovek" },
+  relay: { one: "relé", few: "relé", many: "relé", in: "v relé", to: "do relé", only: "Jen toto relé",
+    group: "Relé", many2: "víc relé", gen1: "relé", genN: "relé" },
+};
+const LT_STATUS = { ok: ["OK", "ok"], changed: ["změněno", "warn"], offline: ["offline", "info"],
+  auth_required: ["heslo", "bad"], error: ["chyba", "bad"] };
+const LT_CHIPS = [["ok", "v pořádku", "ok"], ["changed", "změněno v zařízení", "warn"], ["offline", "offline", "info"],
+  ["auth_required", "s heslem", "bad"], ["error", "s chybou", "bad"]];
+const LT_ICON = {
+  bulb: (n) => SVG(n, '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>'),
+  relay: (n) => SVG(n, '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M12 7v5"/>'),
+  lock: SVG(14, '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  chev: SVG(18, '<path d="M9 6l6 6-6 6"/>'),
+};
+
+const lt = {
+  started: false, loading: false, error: null,
+  devices: [],        // devices.get `devices`: {device_id, name, model, url, kind, effective, required}
+  saved: null,        // the stored device profiles {profiles, defaults, devices}
+  draft: null,        // the owner's copy of `saved`
+  check: {},          // device_id -> the last check (or write) row
+  checkedAt: null, checking: false, busy: false,
+  sel: null,          // the selected device_id
+  scope: {},          // device_id -> "profile" | "device": where Úprava platí pro writes
+  open: null,         // the profile whose editor is open
+  adding: null,       // {kind, name} of the new profile form
+  note: null,         // [text, isError] under the selected device
+};
+
+const ltCanon = (v) => JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x)
+  ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x);
+const ltSpec = (kind, field) => (LT_FIELDS[kind] || []).find((s) => s.field === field);
+const ltCount = (n, kind) => n + " " + plural(n, LT_KIND[kind].one, LT_KIND[kind].few, LT_KIND[kind].many);
+const ltIp = (d) => { try { return new URL(d.url).hostname; } catch { return ""; } };
+const ltModel = (d) => String(d.model || "").replace(/^Shelly /, "");
+
+function ltFmt(kind, field, v) {
+  if (v === undefined || v === null) return "nenastaveno";
+  if (typeof v === "boolean") return v ? "zapnuto" : "vypnuto";
+  if (typeof v === "number") {
+    const spec = ltSpec(kind, field);
+    return v.toLocaleString("cs-CZ") + (spec && spec.unit ? " " + spec.unit : "");
+  }
+  return LT_VALUES[v] || String(v);
+}
+
+// The stored shape with every object present, so edits need no checks.
+function ltNormalize(p) {
+  const out = { profiles: {}, defaults: { ...(p && p.defaults) }, devices: {} };
+  for (const [pid, x] of Object.entries((p && p.profiles) || {})) out.profiles[pid] = { ...x, values: { ...x.values } };
+  for (const [id, x] of Object.entries((p && p.devices) || {})) out.devices[id] = { profile: x.profile ?? null, values: { ...x.values } };
+  return out;
+}
+
+const ltProfileOf = (data, d) => (data.devices[d.device_id] && data.devices[d.device_id].profile) || data.defaults[d.kind] || null;
+const ltFollowers = (data, pid) => lt.devices.filter((d) => ltProfileOf(data, d) === pid);
+
+// homecraft device_profiles.effective: own values over the profile, a rule's over all.
+function ltEffective(data, d) {
+  const out = {};
+  const p = data.profiles[ltProfileOf(data, d)];
+  if (p && p.kind === d.kind) for (const [f, v] of Object.entries(p.values)) out[f] = { value: v, source: "profile" };
+  for (const [f, v] of Object.entries((data.devices[d.device_id] || {}).values || {})) out[f] = { value: v, source: "device" };
+  for (const r of d.required || []) out[r.field] = { value: r.value, source: "required", rule: r.source };
+  return out;
+}
+
+function ltScope(d) {
+  const own = lt.draft.devices[d.device_id];
+  const pid = ltProfileOf(lt.draft, d);
+  const s = lt.scope[d.device_id] || (own && Object.keys(own.values).length ? "device" : "profile");
+  return pid ? s : "device";
+}
+
+function ltSetValue(d, field, value) {
+  const data = lt.draft;
+  const pid = ltProfileOf(data, d);
+  if (ltScope(d) === "profile" && pid) {
+    if (value === undefined) delete data.profiles[pid].values[field]; else data.profiles[pid].values[field] = value;
+  } else {
+    const own = data.devices[d.device_id] ??= { profile: null, values: {} };
+    if (value === undefined) delete own.values[field]; else own.values[field] = value;
+    if (own.profile === null && !Object.keys(own.values).length) delete data.devices[d.device_id];
+  }
+  renderLights();
+}
+
+function ltSetProfile(d, pid) {
+  const data = lt.draft;
+  const own = data.devices[d.device_id] ??= { profile: null, values: {} };
+  own.profile = pid === data.defaults[d.kind] ? null : pid;
+  if (own.profile === null && !Object.keys(own.values).length) delete data.devices[d.device_id];
+  renderLights();
+}
+
+// What the draft changes: [genitive?, text]; and the devices it writes to.
+function ltChanges() {
+  const a = lt.saved, b = lt.draft, out = [];
+  const diffs = (kind, x, y) => [...new Set([...Object.keys(x), ...Object.keys(y)])]
+    .filter((f) => ltCanon(x[f]) !== ltCanon(y[f]))
+    .map((f) => ((ltSpec(kind, f) || {}).short || f) + " " + ltFmt(kind, f, x[f]) + " → " + ltFmt(kind, f, y[f]));
+  for (const [pid, p] of Object.entries(b.profiles)) {
+    const old = a.profiles[pid];
+    if (!old) { out.push([false, "nový profil " + p.name]); continue; }
+    if (old.name !== p.name) out.push([false, "profil " + old.name + " → " + p.name]);
+    const d = diffs(p.kind, old.values, p.values);
+    if (d.length) out.push([true, "profilu " + p.name + ": " + d.join(", ")]);
+  }
+  for (const kind of Object.keys(LT_KIND)) {
+    if (a.defaults[kind] !== b.defaults[kind]) {
+      const p = b.profiles[b.defaults[kind]];
+      out.push([false, "výchozí profil pro " + LT_KIND[kind].many + ": " + (p ? p.name : "žádný")]);
+    }
+  }
+  for (const d of lt.devices) {
+    const x = a.devices[d.device_id] || { profile: null, values: {} }, y = b.devices[d.device_id] || { profile: null, values: {} };
+    const parts = [];
+    if (ltProfileOf(a, d) !== ltProfileOf(b, d)) {
+      const name = (data) => (data.profiles[ltProfileOf(data, d)] || { name: "bez profilu" }).name;
+      parts.push("profil " + name(a) + " → " + name(b));
+    }
+    parts.push(...diffs(d.kind, x.values, y.values));
+    if (parts.length) out.push([true, "zařízení " + d.name + ": " + parts.join(", ")]);
+  }
+  const touched = lt.devices.filter((d) => ltCanon(ltEffective(a, d)) !== ltCanon(ltEffective(b, d)));
+  return [out, touched];
+}
+
+function ltPill(d) {
+  const row = lt.check[d.device_id];
+  const st = row && LT_STATUS[row.status];
+  return st ? pill(st[0], st[1]) : null;
+}
+
+function ltDeviceButton(d) {
+  const b = mk("button", "circ");
+  b.type = "button";
+  b.setAttribute("aria-pressed", String(d.device_id === lt.sel));
+  const dot = mk("span", "dot s");
+  dot.innerHTML = LT_ICON[d.kind](16);
+  const text = mk("span", "grow");
+  text.append(mk("span", "n", d.name), mk("span", "m", [ltModel(d), ltIp(d)].filter(Boolean).join(" · ")));
+  b.append(dot, text);
+  const p = ltPill(d);
+  if (p) b.append(p);
+  b.onclick = () => { lt.sel = d.device_id; lt.note = null; renderLights(); };
+  return b;
+}
+
+function ltFieldEl(kind, spec, value, set, locked) {
+  const f = mk("div", "field");
+  const fl = mk("div", "fl");
+  fl.append(mk("span", "lbl", spec.label));
+  if (spec.help) fl.append(mk("span", "help", spec.help));
+  f.append(fl);
+  if (spec.control === "seg") {
+    const opts = value === undefined || spec.options.includes(value) ? spec.options : [...spec.options, value];
+    const seg = mk("div", "seg w");
+    seg.style.gridTemplateColumns = "repeat(" + opts.length + ", minmax(0, 1fr))";
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", spec.label);
+    for (const o of opts) {
+      const b = mk("button", "", ltFmt(kind, spec.field, o));
+      b.type = "button";
+      b.disabled = locked;
+      b.setAttribute("aria-pressed", String(value === o));
+      b.onclick = () => set(value === o ? undefined : o);  // pressed again: not watched
+      seg.append(b);
+    }
+    f.append(seg);
+  } else if (spec.control === "select") {
+    const opts = value === undefined || spec.options.includes(value) ? spec.options : [...spec.options, value];
+    const sel = mk("select");
+    sel.setAttribute("aria-label", spec.label);
+    sel.disabled = locked;
+    if (spec.unit) sel.style.width = "96px";
+    sel.append(new Option("—", ""), ...opts.map((o) => new Option(ltFmt(kind, spec.field, o), String(o))));
+    sel.value = value === undefined ? "" : String(value);
+    sel.onchange = () => set(sel.value === "" ? undefined : opts.find((o) => String(o) === sel.value));
+    f.append(sel);
+  } else {
+    if (value !== undefined && !locked) {
+      const x = mk("button", "x", "✕");
+      x.type = "button";
+      x.title = x.ariaLabel = "Nehlídat: " + spec.label;
+      x.onclick = () => set(undefined);
+      f.append(x);
+    }
+    const sw = mk("input", "sw");
+    sw.type = "checkbox";
+    sw.checked = value === true;
+    sw.disabled = locked;
+    sw.setAttribute("aria-label", spec.label);
+    sw.onchange = () => set(sw.checked);
+    f.append(sw);
+  }
+  return f;
+}
+
+function ltLockedEl(kind, field, e) {
+  const spec = ltSpec(kind, field) || { label: field };
+  const f = mk("div", "field lock");
+  const fl = mk("div", "fl");
+  fl.append(mk("span", "lbl", spec.label), mk("span", "help", "vyžaduje pravidlo " + ((e.rule && e.rule.title) || "")));
+  const req = mk("span", "req");
+  req.innerHTML = LT_ICON.lock;
+  req.append(ltFmt(kind, field, e.value));
+  f.append(fl, req);
+  return f;
+}
+
+function ltRawEl(field, value) {
+  const f = mk("div", "field");
+  const fl = mk("div", "fl");
+  fl.append(mk("span", "lbl", field), mk("span", "help", "tohle nastavení panel nezná, změníte ho v Homecraftu"));
+  f.append(fl, mk("span", "val", JSON.stringify(value)));
+  return f;
+}
+
+// The owner keeps what the device has (homecraft takeOver): into the profile or the device's own
+// values as Úprava platí pro says; a rule's value and one the device lacks stay. Then saved.
+function ltKeep(d, diff) {
+  const eff = ltEffective(lt.draft, d);
+  for (const { field, have } of diff) {
+    if (have === null || have === undefined || (eff[field] && eff[field].source === "required")) continue;
+    ltSetValue(d, field, have);
+  }
+  ltSaveDraft();
+}
+
+async function ltSync(d) {
+  lt.busy = true;
+  lt.note = ["Zapisuji do zařízení…", false];
+  renderLights();
+  try {
+    const r = await call("POST", "api/lights/sync", { device_ids: [d.device_id] });
+    for (const row of r.devices || []) lt.check[row.device_id] = row;
+    const row = lt.check[d.device_id];
+    lt.note = row && row.status === "ok" ? ["Vráceno, zařízení má nastavení od Homecraftu.", false]
+      : ["Zápis se nepovedl" + (row && row.error ? ": " + row.error : "."), true];
+  } catch (e) {
+    lt.note = [e.message, true];
+  }
+  lt.busy = false;
+  renderLights();
+}
+
+function ltAlert(d) {
+  const row = lt.check[d.device_id];
+  if (!row || row.status === "ok") return null;
+  const k = LT_KIND[d.kind];
+  if (row.status === "offline") return mk("div", "alert info", "Zařízení neodpovídá. Zkontrolujte, že je zapnuté a v síti, a dejte Zkontrolovat.");
+  if (row.status === "auth_required") return mk("div", "alert err", "Zařízení má heslo. Homecraft ho nezná: nastavení změňte v aplikaci Shelly, nebo heslo v zařízení vypněte.");
+  if (row.status === "error") return mk("div", "alert err", "Kontrola se nepovedla" + (row.error ? ": " + row.error : "."));
+  const diff = row.diff || [];
+  const box = mk("div", "alert warn wrapbtns");
+  const text = mk("div", "grow");
+  text.append(mk("b", "", "Změněno v zařízení."), " " + diff.map((x) => {
+    const spec = ltSpec(d.kind, x.field);
+    return (spec ? spec.label : x.field) + " je " + k.in + " " + ltFmt(d.kind, x.field, x.have) + ", Homecraft chce " + ltFmt(d.kind, x.field, x.want) + ".";
+  }).join(" ") + " Nejspíš reset nebo změna v aplikaci Shelly.");
+  const btns = mk("div", "btns");
+  const one = diff.length === 1 ? diff[0] : null;
+  const back = mk("button", "primary", one ? "Vrátit na " + ltFmt(d.kind, one.field, one.want) : "Vrátit");
+  back.type = "button";
+  back.disabled = lt.busy;
+  back.onclick = () => ltSync(d);
+  btns.append(back);
+  const eff = ltEffective(lt.draft, d);
+  const keepable = diff.filter((x) => x.have !== null && x.have !== undefined && !(eff[x.field] && eff[x.field].source === "required"));
+  if (keepable.length) {
+    const keep = mk("button", "", one && keepable.length === 1 ? "Ponechat " + ltFmt(d.kind, one.field, one.have) : "Ponechat");
+    keep.type = "button";
+    keep.disabled = lt.busy || !!ltBlocked();
+    keep.onclick = () => ltKeep(d, keepable);
+    btns.append(keep);
+  }
+  box.append(text, btns);
+  return box;
+}
+
+function ltDetail(d) {
+  const k = LT_KIND[d.kind];
+  const sec = $("ltDetail");
+  const hd = mk("div", "hd");
+  const dot = mk("span", "dot " + (d.kind === "bulb" ? "heat" : "run"));
+  dot.innerHTML = LT_ICON[d.kind](18);
+  const g = mk("div", "grow");
+  const row = lt.check[d.device_id] || {};
+  g.append(mk("h2", "t", d.name), mk("div", "s", [d.model, ltIp(d), row.fw ? "firmware " + row.fw : ""].filter(Boolean).join(" · ")));
+  hd.append(dot, g);
+  const parts = [hd];
+  const alert = ltAlert(d);
+  if (alert) parts.push(alert);
+
+  const data = lt.draft;
+  const pid = ltProfileOf(data, d);
+  const mine = Object.entries(data.profiles).filter(([, p]) => p.kind === d.kind);
+  const pf = mk("div", "field");
+  const pfl = mk("div", "fl");
+  pfl.append(mk("label", "lbl", "Profil"), mk("span", "help", "Stejné nastavení pro " + k.many2 + " najednou"));
+  pfl.firstChild.htmlFor = "ltProfile";
+  const sel = mk("select", "w");
+  sel.id = "ltProfile";
+  sel.disabled = lt.busy;
+  if (!pid) sel.append(new Option(mine.length ? "— bez profilu —" : "Žádný profil " + (d.kind === "bulb" ? "žárovek" : "relé"), ""));
+  for (const [id, p] of mine) sel.append(new Option(p.name + (data.defaults[d.kind] === id ? " (výchozí)" : ""), id));
+  sel.value = pid || "";
+  sel.onchange = () => ltSetProfile(d, sel.value || null);
+  pf.append(pfl, sel);
+  parts.push(pf);
+
+  const scope = ltScope(d);
+  const sc = mk("div", "scope");
+  const seg = mk("div", "seg two w");
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", "Úprava platí pro");
+  const n = pid ? ltFollowers(data, pid).length : 0;
+  for (const [s, label] of [["profile", "Profil · " + ltCount(n, d.kind)], ["device", k.only]]) {
+    const b = mk("button", "", label);
+    b.type = "button";
+    b.disabled = s === "profile" && !pid;
+    b.setAttribute("aria-pressed", String(scope === s));
+    b.onclick = () => { lt.scope[d.device_id] = s; renderLights(); };
+    seg.append(b);
+  }
+  sc.append(mk("span", "l", "Úprava platí pro"), seg);
+  parts.push(sc);
+
+  // the profile's values, or the device's own over them
+  const eff = ltEffective(data, d);
+  const values = scope === "profile" ? data.profiles[pid].values
+    : Object.fromEntries(Object.entries(eff).filter(([, e]) => e.source !== "required").map(([f, e]) => [f, e.value]));
+  const rows = mk("div", "rows");
+  for (const spec of LT_FIELDS[d.kind]) {
+    if (eff[spec.field] && eff[spec.field].source === "required") rows.append(ltLockedEl(d.kind, spec.field, eff[spec.field]));
+    else rows.append(ltFieldEl(d.kind, spec, values[spec.field], (v) => ltSetValue(d, spec.field, v), lt.busy));
+  }
+  for (const [f, e] of Object.entries(d.effective || {})) {
+    if (!ltSpec(d.kind, f)) rows.append(ltRawEl(f, e && typeof e === "object" ? e.value : e));
+  }
+  parts.push(rows, mk("p", "help", "Vrátit a Uložit zapíší nastavení " + k.to + " hned, bez Planu v Homecraftu. " +
+    "Heslo k zařízení Homecraft nezná: zařízení s heslem nastavte v aplikaci Shelly."));
+  const note = mk("div", "msg" + (lt.note && lt.note[1] ? " err" : ""), lt.note ? lt.note[0] : "");
+  note.setAttribute("role", "status");
+  parts.push(note);
+  sec.replaceChildren(...parts);
+}
+
+function ltSummary(p, pid) {
+  const bits = LT_FIELDS[p.kind].filter((s) => p.values[s.field] !== undefined)
+    .map((s) => s.short + " " + ltFmt(p.kind, s.field, p.values[s.field]));
+  return [...bits, ltCount(ltFollowers(lt.draft, pid).length, p.kind)].join(" · ");
+}
+
+function ltProfileRow(pid, p) {
+  const data = lt.draft;
+  const on = lt.open === pid;
+  const row = mk("div", "row" + (on ? " on" : ""));
+  const dot = mk("span", "dot s");
+  dot.innerHTML = LT_ICON[p.kind](16);
+  const g = mk("div", "grow");
+  const n = mk("div", "n", p.name + " ");
+  if (data.defaults[p.kind] === pid) n.append(pill("výchozí", "ok"));
+  g.append(n, mk("div", "m", ltSummary(p, pid)));
+  const chev = mk("button", "ib chev");
+  chev.type = "button";
+  chev.innerHTML = LT_ICON.chev;
+  chev.setAttribute("aria-label", "Upravit profil " + p.name);
+  chev.setAttribute("aria-expanded", String(on));
+  const toggle = () => { lt.open = on ? null : pid; renderLights(); };
+  chev.onclick = (ev) => { ev.stopPropagation(); toggle(); };
+  row.onclick = (ev) => { if (!ev.target.closest(".editor")) toggle(); };
+  row.style.cursor = "pointer";
+  row.append(dot, g, chev);
+  if (!on) return row;
+
+  const ed = mk("div", "editor");
+  ed.style.cursor = "auto";
+  const name = mk("input");
+  name.maxLength = 80;
+  name.value = p.name;
+  name.disabled = lt.busy;
+  name.oninput = () => { if (name.value.trim()) { p.name = name.value.trim(); renderLtBar(); } };
+  name.onchange = renderLights;
+  const def = mk("div", "field");
+  const dfl = mk("div", "fl");
+  dfl.append(mk("span", "lbl", "Výchozí pro " + LT_KIND[p.kind].many), mk("span", "help", "dostane ho každé nové zařízení tohoto druhu"));
+  const sw = mk("input", "sw");
+  sw.type = "checkbox";
+  sw.checked = data.defaults[p.kind] === pid;
+  sw.disabled = lt.busy;
+  sw.setAttribute("aria-label", "Výchozí pro " + LT_KIND[p.kind].many);
+  sw.onchange = () => {
+    if (sw.checked) data.defaults[p.kind] = pid; else delete data.defaults[p.kind];
+    renderLights();
+  };
+  def.append(dfl, sw);
+  ed.append(field("Název", name), def);
+  for (const spec of LT_FIELDS[p.kind]) {
+    ed.append(ltFieldEl(p.kind, spec, p.values[spec.field], (v) => {
+      if (v === undefined) delete p.values[spec.field]; else p.values[spec.field] = v;
+      renderLights();
+    }, lt.busy));
+  }
+  row.append(ed);
+  return row;
+}
+
+// homecraft newProfileId: a free ID from the name (a-z, 0-9, _; at most 40)
+function ltProfileId(name) {
+  const base = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 34) || "profile";
+  let id = base;
+  for (let i = 2; id in lt.draft.profiles; i++) id = base + "_" + i;
+  return id;
+}
+
+function ltNewForm() {
+  if (!lt.adding) return [];
+  const a = lt.adding;
+  const box = mk("div", "addf");
+  const kind = mk("select");
+  kind.append(new Option("Žárovka", "bulb"), new Option("Relé", "relay"));
+  kind.value = a.kind;
+  kind.onchange = () => { a.kind = kind.value; };
+  const name = mk("input");
+  name.maxLength = 80;
+  name.value = a.name;
+  name.placeholder = "např. Žárovka – okamžitá";
+  name.oninput = () => { a.name = name.value; add.disabled = !name.value.trim(); };
+  const add = mk("button", "primary", "Přidat");
+  add.type = "button";
+  add.disabled = !a.name.trim();
+  add.onclick = () => {
+    const id = ltProfileId(a.name.trim());
+    lt.draft.profiles[id] = { kind: a.kind, name: a.name.trim(), values: {} };
+    if (!lt.draft.defaults[a.kind]) lt.draft.defaults[a.kind] = id;
+    lt.open = id;
+    lt.adding = null;
+    renderLights();
+  };
+  const cancel = mk("button", "sf", "Zrušit");
+  cancel.type = "button";
+  cancel.onclick = () => { lt.adding = null; renderLights(); };
+  const g = mk("div", "grid g2");
+  g.append(field("Druh", kind), field("Název", name));
+  const btns = mk("div", "btns");
+  btns.append(add, cancel);
+  box.append(g, btns);
+  setTimeout(() => name.focus(), 0);
+  return [box];
+}
+
+function ltBlocked() {
+  return !status ? "" : status.paused ? "Spojení s Homecraftem je vypnuté – uložit půjde, až ho zapnete."
+    : !status.connected ? "Homecraft teď není připojený – uložit půjde, až bude zase online." : "";
+}
+
+// only the bar: typing a profile name must not rebuild the rows
+function renderLtBar() {
+  if (!lt.draft) { $("ltBar").hidden = true; return; }
+  const [changes, touched] = ltChanges();
+  $("ltBar").hidden = !changes.length && !lt.busy;
+  if (!changes.length) return;
+  $("ltWhat").textContent = changes.length === 1
+    ? "Neuložená změna" + (changes[0][0] ? " " : ": ") + changes[0][1]
+    : changes.length + plural(changes.length, " neuložená změna", " neuložené změny", " neuložených změn") + ": " +
+      changes.map((c) => c[1]).join("; ");
+  const kinds = [...new Set(touched.map((d) => d.kind))];
+  const to = !touched.length ? "do zařízení se nic nenahraje" : "nahraje se do " + touched.length + " " +
+    (kinds.length > 1 ? "zařízení" : touched.length === 1 ? LT_KIND[kinds[0]].gen1 : LT_KIND[kinds[0]].genN);
+  $("ltNote").textContent = lt.busy ? "Ukládám a nahrávám do zařízení…" : ltBlocked() || to;
+  $("ltSave").disabled = lt.busy || !!ltBlocked();
+  $("ltDiscard").disabled = lt.busy;
+}
+
+function renderLights() {
+  if (!lt.started) return;
+  const rows = Object.values(lt.check);
+  const changed = rows.filter((r) => r.status === "changed").length;
+  $("lightsCount").hidden = !changed;
+  $("lightsCount").textContent = changed;
+  $("ltCheck").disabled = lt.checking || lt.loading;
+  $("ltChecked").textContent = lt.checking ? " Kontroluji zařízení…"
+    : lt.checkedAt ? " Naposledy zkontrolováno dnes " + lt.checkedAt.toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" }) + "." : "";
+  const chips = LT_CHIPS.map(([st, text, cls]) => [rows.filter((r) => r.status === st).length, text, cls])
+    .filter(([n]) => n).map(([n, text, cls]) => pill(n + " " + text, cls + " dotted"));
+  $("ltChips").replaceChildren(...chips);
+  $("ltChips").hidden = !chips.length;
+  if (lt.loading) show("ltMsg", "Načítám zařízení z Homecraftu…");
+  else if (lt.error) show("ltMsg", lt.error, true);
+  else if (lt.draft && !lt.devices.length) show("ltMsg", "Homecraft v tomto domě nehlásí žádné Shelly žárovky ani relé s adresou v síti.");
+  else show("ltMsg", "");
+  $("ltMain").hidden = !lt.devices.length || !lt.draft;
+  $("ltProfCard").hidden = !lt.draft;
+  if (!lt.draft) return renderLtBar();
+
+  if (!lt.devices.some((d) => d.device_id === lt.sel)) {
+    const first = lt.devices.find((d) => (lt.check[d.device_id] || {}).status === "changed") || lt.devices[0];
+    lt.sel = first ? first.device_id : null;
+  }
+  const list = [];
+  for (const kind of Object.keys(LT_KIND)) {
+    const of = lt.devices.filter((d) => d.kind === kind);
+    if (!of.length) continue;
+    const grp = mk("div", "grp");
+    grp.innerHTML = LT_ICON[kind](13);
+    grp.append(LT_KIND[kind].group);
+    list.push(grp, ...of.map(ltDeviceButton));
+  }
+  $("ltList").replaceChildren(...list);
+  const d = lt.devices.find((x) => x.device_id === lt.sel);
+  if (d) ltDetail(d);
+
+  $("ltNewProf").disabled = lt.busy;
+  $("ltNewForm").replaceChildren(...ltNewForm());
+  $("ltNewForm").hidden = !lt.adding;
+  const profs = Object.entries(lt.draft.profiles)
+    .sort(([, a], [, b]) => (a.kind === b.kind ? 0 : a.kind === "bulb" ? -1 : 1));
+  $("ltProfiles").replaceChildren(...profs.map(([pid, p]) => ltProfileRow(pid, p)));
+  $("ltProfEmpty").hidden = profs.length > 0;
+  renderLtBar();
+}
+
+function ltApplyList(list) {
+  lt.devices = Array.isArray(list && list.devices) ? list.devices : [];
+}
+
+async function ltCheckNow() {
+  if (lt.checking) return;
+  lt.checking = true;
+  renderLights();
+  try {
+    const r = await call("POST", "api/lights/check", {});
+    lt.check = {};
+    for (const row of r.devices || []) lt.check[row.device_id] = row;
+    lt.checkedAt = new Date();
+    lt.error = null;
+  } catch (e) {
+    lt.error = "Kontrola se nepovedla: " + e.message;
+  }
+  lt.checking = false;
+  renderLights();
+}
+
+async function ltLoad() {
+  lt.started = lt.loading = true;
+  lt.error = null;
+  renderLights();
+  try {
+    const r = await call("GET", "api/lights");
+    ltApplyList(r);
+    lt.saved = ltNormalize(r.profiles);
+    lt.draft = ltNormalize(r.profiles);
+    lt.loading = false;
+    renderLights();
+  } catch (e) {
+    lt.loading = false;
+    lt.error = e.message;
+    renderLights();
+    return;
+  }
+  await ltCheckNow();
+}
+
+async function ltSaveDraft() {
+  if (lt.busy || !lt.draft) return;
+  lt.busy = true;
+  show("ltSaveMsg", "");
+  renderLights();
+  try {
+    const r = await call("POST", "api/lights/save", { device_profiles: lt.draft });
+    lt.saved = ltNormalize(r.profiles);
+    lt.draft = ltNormalize(r.profiles);
+    if (r.list) ltApplyList(r.list);
+    const rows = Array.isArray(r.devices) ? r.devices : [];
+    for (const row of rows) lt.check[row.device_id] = row;
+    const failed = rows.filter((row) => row.status !== "ok");
+    if (failed.length) show("ltSaveMsg", "Uloženo. Do " + failed.length + plural(failed.length, " zařízení", " zařízení", " zařízení") +
+      " se nepodařilo zapsat: " + failed.map((row) => row.name).join(", ") + ".", true);
+    else {
+      show("ltSaveMsg", rows.length ? "Uloženo a nahráno do zařízení." : "Uloženo.");
+      $("ltSaveMsg").className = "msg ok";
+    }
+    lt.note = null;
+  } catch (e) {
+    show("ltSaveMsg", e.message, true);
+  }
+  lt.busy = false;
+  renderLights();
+}
+
+$("ltCheck").onclick = ltCheckNow;
+$("ltSave").onclick = ltSaveDraft;
+$("ltDiscard").onclick = () => {
+  lt.draft = ltNormalize(lt.saved);
+  lt.adding = null;
+  show("ltSaveMsg", "");
+  renderLights();
+};
+$("ltNewProf").onclick = () => { lt.adding = { kind: "bulb", name: "" }; renderLights(); };
+function ltOnTab() { if (location.hash === "#lights" && !lt.started) ltLoad(); }
+window.addEventListener("hashchange", ltOnTab);
+ltOnTab();
 
 loadDevices().catch((e) => show("netMsg", "Seznam se nepodařilo načíst: " + e.message, true));
 refresh();

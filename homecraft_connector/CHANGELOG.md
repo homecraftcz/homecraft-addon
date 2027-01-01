@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.40.0
+
+- new: Záložka **Světla a relé**: majitel zkontroluje Shelly žárovky a relé,
+  vrátí změnu v zařízení jedním tlačítkem nebo ji ponechá, upraví profily
+  a uloží je rovnou do zařízení; vše přes Homecraft (`devices.get`,
+  `devices.check`, `devices.save`, `devices.sync`, homecraftcz/homecraft#1239).
+
 ## 0.39.0
 
 - new: Čtení a zápis nastavení Shelly zařízení (žárovky, relé) pro profily
