@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.39.0
+
+- new: Čtení a zápis nastavení Shelly zařízení (žárovky, relé) pro profily
+  zařízení v Homecraftu (homecraftcz/homecraft M85, homecraftcz/homecraft#1229).
+
 ## 0.38.0
 
 - new: Homecraft smí nastavit uživatelům HA výchozí dashboard a sidebar přes

@@ -460,6 +460,22 @@ Hlavice, která se neobjeví, má v `trv.status` vlastní řádek `failed` s chy
 Úloha běží na pozadí, průběh vrací `trv.status`; vypnutí spojení s Homecraftem
 rozběhnutou úlohu nezastaví, jen nedovolí novou.
 
+Nastavení Shelly zařízení (`shelly.read`, `shelly.write`, v auditu **Zařízení
+Shelly**; úspěšné čtení se do auditu nezapisuje): profily zařízení
+v Homecraftu. Homecraft pošle seznam Wi-Fi zařízení Shelly (žárovky, relé)
+s adresou, doplněk je sám nehledá. Mluví jen s lokálním RPC (`http://` na
+soukromou IPv4, ne síť Supervisoru, nejvýš 100 zařízení, každé volání
+nejvýš 10 s a jedno zařízení celkem nejvýš 20 s, pak je `offline`), zařízení s heslem
+vrátí chybu `auth_required`. Čte model, firmware, revizi konfigurace
+(`cfg_rev`) a jen tato pole komponent s id 0: `switch:0` stav po zapnutí
+napájení a režim vstupu, `input:0` tovární reset vypínačem, `cct:0`
+a `light:0` délku přechodu, stav po zapnutí napájení, minimální jas při
+přepnutí a zapnutí nočního režimu. `shelly.write` zapíše jen tato pole,
+každé v rozsahu podle Shelly API (`<Komponenta>.SetConfig`), a vrátí stav po
+zápisu a zda zařízení chce restart. Neplatný požadavek se odmítne celý dřív,
+než doplněk kamkoli zavolá; nedostupné zařízení (`offline`) nebo chyba
+jednoho zařízení ostatní neruší.
+
 Integrace z Marketplace / HACS: doplněk smí přečíst seznam repozitářů
 (`marketplace/repositories/list`, `hacs/repositories/list`) a nechat
 Marketplace nebo HACS stáhnout jen Scheduler component, Browser Mod, Frigate a

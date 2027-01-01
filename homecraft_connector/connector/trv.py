@@ -22,11 +22,9 @@ background, until it lists all of them (up to WAIT_VALVES)."""
 
 import asyncio
 import copy
-import ipaddress
 import logging
 import re
 import time
-from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -84,8 +82,6 @@ UI_FIELDS = {
     "brightness": _number(1, 7, integer=True),
     "t_units": _units,
 }
-
-HASSIO_NET = ipaddress.ip_network("172.30.32.0/23")
 
 _jobs: dict[str, dict] = {}  # instance -> the job trv.status reports
 _tasks: set[asyncio.Task] = set()
@@ -151,26 +147,6 @@ def _same(want, have) -> bool:
     if isinstance(want, (int, float)) and isinstance(have, (int, float)):
         return abs(want - have) < 0.05
     return want == have
-
-
-def gateway_url(url: object) -> str | None:
-    """http://<private IPv4>[:port] of a gateway, or None. The URL is a state
-    attribute (the heating sensor copies it from the gateway device's
-    configuration_url), so nothing else: no names, no public hosts, not the
-    hassio network."""
-    if not isinstance(url, str):
-        return None
-    try:
-        parts = urlsplit(url)
-        ip = ipaddress.IPv4Address(parts.hostname or "")
-        port = parts.port or 80
-    except ValueError:
-        return None
-    if parts.scheme != "http" or not any(ip in n for n in policy.TAILSCALE_ROUTE_NETS):
-        return None
-    if ip in HASSIO_NET:  # the Supervisor and add-ons, never a gateway
-        return None
-    return f"http://{ip}:{port}"
 
 
 class RpcError(Exception):
@@ -319,7 +295,7 @@ async def _gateway(
     http, gw: dict, valves: list[dict], config: dict, update: bool, apply: bool
 ) -> None:
     """One gateway's valves, one BLE peer at a time; every error ends in `valves`."""
-    url = gateway_url(gw.get("url"))
+    url = policy.device_url(gw.get("url"))
     if url is None:
         return _failed(valves, "brána nemá lokální adresu IPv4")
     try:
