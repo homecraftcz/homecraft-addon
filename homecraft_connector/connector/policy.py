@@ -73,10 +73,10 @@ HACS_PINNED = {
     "311536795": "v5.15.7",  # blakeblackshear/frigate-hass-integration (homecraft#968)
     "1518740817": "v0.1.0",  # eMalinos/ha-user-layout (homecraft#1188)
 }
-# Per registry, the verbs ha_registry_applicators, config_file_applicator and
-# the inventory send.
+# Per registry, the verbs ha_registry_applicators (incl. FloorApplicator, for
+# homecraft M90), config_file_applicator and the inventory send.
 REGISTRY_VERBS = {
-    "floor": {"list"},
+    "floor": {"list", "create", "update", "delete"},
     "area": {"list", "create", "update", "delete"},
     "label": {"list", "create", "update", "delete"},
     "device": {"list", "update"},
