@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.41.0
+
+- new: Homecraft smí vytvářet, upravovat a mazat podlaží v HA (Pojmenování:
+  byty, homecraftcz/homecraft M90).
+
 ## 0.40.0
 
 - new: Záložka **Světla a relé**: majitel zkontroluje Shelly žárovky a relé,
